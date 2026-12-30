@@ -1,0 +1,6 @@
+{
+  "name": "Remanso",
+  "description": "Un espacio tranquilo e íntimo en tu teléfono para conversar, registrar cómo vas sin presión, cuidar tus tres fichas diarias y escuchar música serena.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

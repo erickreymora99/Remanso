@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="midnight_deep">#FF0B1524</color>
+    <color name="midnight_card">#FF132238</color>
+    <color name="midnight_border">#FF243852</color>
+    <color name="sage_soft">#FF8AB8A0</color>
+    <color name="sage_muted">#FF26473F</color>
+    <color name="amber_warm">#FFE2B06B</color>
+    <color name="amber_dim">#FF43321C</color>
+    <color name="cream_text">#FFEEF2F6</color>
+    <color name="mist_text">#FF9BAEC4</color>
+</resources>

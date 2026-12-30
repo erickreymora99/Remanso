@@ -1,0 +1,71 @@
+{
+  "format": "remanso_profile",
+  "version": 1,
+  "userName": "Eric",
+  "companionPace": "equilibrado",
+  "replyLength": "detailed",
+  "preferredDomains": [
+    "música",
+    "arquitectura",
+    "naturaleza",
+    "agua"
+  ],
+  "backdrop": "auto",
+  "countryEmergencyLabel": "Emergencias",
+  "emergencyNumber": "911",
+  "trustedContactName": "",
+  "trustedContactPhone": "",
+  "shareSummaryWithAi": true,
+  "shareSensitiveWithAi": false,
+  "autoUpdateThinkingMap": true,
+  "useBuiltInPiano": true,
+  "memoryChapters": {
+    "identity": "Eric, 27 años. Músico (cello, piano, canto y dirección coral/orquestal) y administrador de empresas. Disfruta las ideas bien hiladas, la música de cámara y los espacios con silencio.",
+    "moment": "Buscando ritmo sostenible entre descanso, claridad mental y proyectos musicales o laborales, sin forzarse ni convertir el día en una lista de pendientes.",
+    "goals": "Prefiere respuestas con desarrollo suficiente cuando un tema lo amerita, honestas y serenas — sin frases motivacionales vacías ni rigidez. Si algo cuesta entenderlo, ayuda explicarlo con ejemplos sencillos y metáforas de música, arquitectura, naturaleza o agua.",
+    "health": "Espacio opcional para anotar preguntas sobre descanso, luz o hábitos antes de una consulta médica."
+  },
+  "sensitiveBlock": "",
+  "groundedAnchors": [],
+  "thinkingMap": {
+    "openThreads": [],
+    "hypotheses": [
+      {
+        "id": "eric-hyp-1",
+        "text": "Entender mejor las cosas a través de ejemplos concretos o metáforas visuales suele quitar fricción y bajar la saturación.",
+        "status": "provisional",
+        "evolutionNote": "Preferencia inicial editable en cualquier momento",
+        "timeHorizon": "presente",
+        "updatedAt": 1735516800000,
+        "lastMentionedAt": 0,
+        "mentionCount": 0
+      }
+    ],
+    "tensions": [
+      {
+        "id": "eric-ten-1",
+        "poleA": "Profundizar con calma",
+        "poleB": "No saturarse con demasiados frentes",
+        "contextNote": "Tensión editable según la semana",
+        "updatedAt": 1735516800000,
+        "lastMentionedAt": 0
+      }
+    ],
+    "pastRoots": [],
+    "futureValues": [
+      "Sostener un ritmo respirable entre música, trabajo y descanso"
+    ],
+    "preferredMetaphors": [
+      "música de cámara y resonancia acústica",
+      "espacio, luz y estructura en arquitectura",
+      "ciclos lentos de la naturaleza y el agua"
+    ],
+    "communicationNotes": [
+      "Prefiere respuestas más amplias y matizadas cuando explora una idea",
+      "Valorar ejemplos simples cuando pide aterrizar un concepto"
+    ],
+    "weeklyQuestion": "",
+    "weeklyQuestionUpdatedAt": 0,
+    "updatedAt": 1735516800000
+  }
+}

@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Remanso</string>
+    <string name="widget_label">Remanso</string>
+    <string name="widget_description">Un gesto suave y acceso rápido para escribir o respirar.</string>
+    <string name="widget_title">Remanso</string>
+    <string name="widget_quiet_cue">Sin prisa</string>
+    <string name="widget_btn_chat">Escribir</string>
+    <string name="widget_btn_sigh">Suspiro</string>
+    <string name="widget_default_goal">Un gesto pequeño basta por hoy.</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_name">Anclas suaves</string>
+    <string name="notif_channel_desc">Recordatorios locales discretos para luz matutina y descanso nocturno.</string>
+    <string name="notif_sleep_title">Bajar la luz</string>
+    <string name="notif_sleep_body">Si puedes, baja el brillo o suelta pantallas un rato para cuidar tu descanso.</string>
+    <string name="notif_checkin_title">Luz natural</string>
+    <string name="notif_checkin_body">Si ya despertaste, unos minutos cerca de la ventana ayudan a ordenar el ritmo del día.</string>
+</resources>
