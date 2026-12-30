@@ -44,12 +44,17 @@ class NoiseBedEngine {
     @Volatile private var currentVolume = 0.28f
     @Volatile private var currentType = NoiseBedType.OFF
     @Volatile private var ducked = false
+    @Volatile private var sleepFadeScale = 1f
 
     private val _state = MutableStateFlow(NoiseBedUiState())
     val state: StateFlow<NoiseBedUiState> = _state.asStateFlow()
 
     fun setExternalDuck(isDucked: Boolean) {
         ducked = isDucked
+    }
+
+    fun setSleepFadeScale(scale: Float) {
+        sleepFadeScale = scale.coerceIn(0f, 1f)
     }
 
     fun setVolume(volume: Float) {
@@ -113,7 +118,7 @@ class NoiseBedEngine {
                 track.play()
                 while (isActive && currentType != NoiseBedType.OFF) {
                     val activeType = currentType
-                    val targetGain = currentVolume * if (ducked) 0.25f else 1.0f
+                    val targetGain = currentVolume * sleepFadeScale * if (ducked) 0.25f else 1.0f
                     for (i in pcm.indices) {
                         // Gentle smoothing prevents clicks when changing volume/type/duck
                         smoothGain += (targetGain - smoothGain) * 0.002

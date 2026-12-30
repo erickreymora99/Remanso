@@ -71,7 +71,7 @@ fun PersonalMusicCard(
             value = requestedStyle,
             onValueChange = { requestedStyle = it },
             label = { Text("Estilo o instrumento (opcional)") },
-            placeholder = { Text("Ej: cello, piano suave, jazz, bolero…", style = MaterialTheme.typography.bodySmall) },
+            placeholder = { Text("Ej: lluvia, piano suave, jazz, lo-fi, clásica…", style = MaterialTheme.typography.bodySmall) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(

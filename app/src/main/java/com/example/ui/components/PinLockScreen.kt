@@ -23,17 +23,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import android.os.CancellationSignal
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.example.security.BiometricHelper
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,14 +62,48 @@ import com.example.ui.theme.WarmCare
 @Composable
 fun PinLockScreen(
     statusMessage: String? = null,
+    biometricEnabled: Boolean = false,
+    onBiometricUnlock: () -> Unit = {},
     onVerifyPin: suspend (String) -> Boolean
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var entered by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf(false) }
+    var bioError by remember { mutableStateOf<String?>(null) }
     var verifying by remember { mutableStateOf(false) }
+    var activePrompt by remember { mutableStateOf<CancellationSignal?>(null) }
+    val canUseBiometric = remember(context, biometricEnabled) {
+        biometricEnabled && BiometricHelper.canAuthenticateBiometric(context)
+    }
     val shakeX = remember { Animatable(0f) }
+
+    fun triggerBiometric() {
+        if (!canUseBiometric) return
+        bioError = null
+        activePrompt?.cancel()
+        activePrompt = BiometricHelper.showPrompt(
+            context = context,
+            onSuccess = {
+                activePrompt = null
+                onBiometricUnlock()
+            },
+            onError = { message ->
+                activePrompt = null
+                bioError = message
+            }
+        )
+    }
+
+    LaunchedEffect(canUseBiometric) {
+        if (canUseBiometric) {
+            triggerBiometric()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { activePrompt?.cancel() }
+    }
 
     fun pushDigit(digit: String) {
         if (verifying || entered.length >= 4) return
@@ -165,9 +204,9 @@ fun PinLockScreen(
             }
         }
 
-        AnimatedVisibility(visible = errorMsg || !statusMessage.isNullOrBlank()) {
+        AnimatedVisibility(visible = errorMsg || !statusMessage.isNullOrBlank() || !bioError.isNullOrBlank()) {
             Text(
-                text = statusMessage ?: "No coincidió, inténtalo despacio.",
+                text = bioError ?: statusMessage ?: "No coincidió, inténtalo despacio.",
                 style = MaterialTheme.typography.bodySmall,
                 color = WarmCare,
                 modifier = Modifier.padding(top = 12.dp)
@@ -193,7 +232,25 @@ fun PinLockScreen(
                     ) {
                         row.forEach { key ->
                             when (key) {
-                                "" -> Spacer(modifier = Modifier.size(64.dp))
+                                "" -> if (canUseBiometric) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .clickable { triggerBiometric() }
+                                            .testTag("pin_biometric_btn"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Fingerprint,
+                                            contentDescription = "Abrir con huella o rostro",
+                                            tint = SagePrimary.copy(alpha = 0.92f),
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.size(64.dp))
+                                }
                                 "del" -> Box(
                                     modifier = Modifier
                                         .size(64.dp)

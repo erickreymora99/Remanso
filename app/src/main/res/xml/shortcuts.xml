@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_speak"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_speak"
+        android:shortcutShortLabel="@string/shortcut_speak_short"
+        android:shortcutLongLabel="@string/shortcut_speak_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.remanso.kqpzvm"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="remanso_open_tab" android:value="speak" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_sigh"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_calm"
+        android:shortcutShortLabel="@string/shortcut_calm_short"
+        android:shortcutLongLabel="@string/shortcut_calm_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.remanso.kqpzvm"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="remanso_open_tab" android:value="calm" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_refuge"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_refuge"
+        android:shortcutShortLabel="@string/shortcut_refuge_short"
+        android:shortcutLongLabel="@string/shortcut_refuge_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.remanso.kqpzvm"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="remanso_open_tab" android:value="refuge" />
+        </intent>
+    </shortcut>
+</shortcuts>

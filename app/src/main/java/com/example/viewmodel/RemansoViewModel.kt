@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,11 +11,20 @@ import com.example.audio.AdaptiveMusicCatalog
 import com.example.audio.AdaptiveSoundMode
 import com.example.audio.AdaptiveTrack
 import com.example.audio.AmbientAudioEngine
+import com.example.audio.AudioCacheManager
+import com.example.audio.AudioCacheState
 import com.example.audio.AudioUiState
 import com.example.audio.NoiseBedEngine
 import com.example.audio.NoiseBedType
 import com.example.audio.NoiseBedUiState
+import com.example.audio.PlaybackBridge
+import com.example.audio.PlaybackSessionSnapshot
+import com.example.audio.SleepTimerHelper
+import com.example.audio.VoiceInputEngine
+import com.example.audio.VoiceInputState
 import com.example.audio.VoiceReplyEngine
+import com.example.data.AutoBackupManager
+import com.example.data.AutoBackupStatus
 import com.example.data.BackdropStyle
 import com.example.data.BookItem
 import com.example.data.ChatMessage
@@ -35,12 +45,16 @@ import com.example.data.RemansoSettings
 import com.example.data.ReplyLength
 import com.example.data.SavedMusicItem
 import com.example.data.ScreeningResult
+import com.example.data.ThemeMode
 import com.example.data.ThoughtRecord
 import com.example.diagnostics.LocalDiagnostics
 import com.example.domain.CircadianAnalytics
 import com.example.domain.CircadianReport
 import com.example.domain.ClinicalScenario
+import com.example.domain.ConversationMemory
 import com.example.domain.ConversationState
+import com.example.domain.ConversationTurnState
+import com.example.domain.MemoryItem
 import com.example.domain.MemoryChapters
 import com.example.domain.PersonalInsightEngine
 import com.example.domain.PersonalMapReport
@@ -59,7 +73,9 @@ import com.example.notifications.ReminderScheduler
 import com.example.security.RemansoCrypto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -96,24 +112,51 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     private val companion = GeminiCompanion(application)
     val audio = AmbientAudioEngine(application)
     val noiseBed = NoiseBedEngine()
-    private val voiceReply = VoiceReplyEngine(
+    val audioCache = AudioCacheManager(application)
+    val autoBackup = AutoBackupManager(application)
+    val autoBackupStatus: StateFlow<AutoBackupStatus> = autoBackup.status
+    private var isTtsSpeaking = false
+    private var isMicListening = false
+    private val voiceReply: VoiceReplyEngine = VoiceReplyEngine(
         context = application,
         onSpeakingStateChanged = { speaking ->
-            audio.setExternalDuck(speaking)
-            noiseBed.setExternalDuck(speaking)
+            isTtsSpeaking = speaking
+            audio.setExternalDuck(isTtsSpeaking || isMicListening)
+            noiseBed.setExternalDuck(isTtsSpeaking || isMicListening)
         }
+    )
+    private val voiceInput: VoiceInputEngine = VoiceInputEngine(
+        context = application,
+        onListeningChanged = { listening ->
+            isMicListening = listening
+            audio.setExternalDuck(isTtsSpeaking || isMicListening)
+            noiseBed.setExternalDuck(isTtsSpeaking || isMicListening)
+        },
+        onFinalTranscript = { spoken -> sendVoiceMessage(spoken) }
     )
 
     val settings: StateFlow<RemansoSettings> = prefs.settings
     val audioState: StateFlow<AudioUiState> = audio.state
     val noiseBedState: StateFlow<NoiseBedUiState> = noiseBed.state
+    val audioCacheState: StateFlow<AudioCacheState> = audioCache.state
+    val voiceInputState: StateFlow<VoiceInputState> = voiceInput.state
     val speakingMessageId: StateFlow<Long?> = voiceReply.speakingMessageId
 
-    private var adaptiveTrackSeed = 0
-    private val cachedOnlineStations = mutableMapOf<AdaptiveSoundMode, List<AdaptiveTrack>>()
-    private val failedRadioUrls = mutableSetOf<String>()
-    private val _isDiscoveringAudio = MutableStateFlow(false)
-    val isDiscoveringAudio: StateFlow<Boolean> = _isDiscoveringAudio.asStateFlow()
+    private var turnState = ConversationTurnState()
+    private val audioController = RemansoAudioController(
+        scope = viewModelScope,
+        prefs = prefs,
+        audio = audio,
+        noiseBed = noiseBed,
+        audioCache = audioCache,
+        isOnline = { companion.isOnline() },
+        settingsProvider = { settings.value },
+        todayEntryProvider = { todayEntry.value },
+        messagesProvider = { messages.value },
+        isAcuteAnxietyProvider = { _isAcuteAnxietyMode.value },
+        onStatusMessage = { msg -> _statusBanner.value = msg }
+    )
+    val isDiscoveringAudio: StateFlow<Boolean> = audioController.isDiscoveringAudio
 
     val dailyEntries: StateFlow<List<DailyEntry>> = repo.dailyEntries
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -195,6 +238,15 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     private val _showClinicalGuide = MutableStateFlow(false)
     val showClinicalGuide: StateFlow<Boolean> = _showClinicalGuide.asStateFlow()
 
+    private val _showHistorySearch = MutableStateFlow(false)
+    val showHistorySearch: StateFlow<Boolean> = _showHistorySearch.asStateFlow()
+
+    private val _showDecompressPause = MutableStateFlow(false)
+    val showDecompressPause: StateFlow<Boolean> = _showDecompressPause.asStateFlow()
+
+    private val _showEveningClosure = MutableStateFlow(false)
+    val showEveningClosure: StateFlow<Boolean> = _showEveningClosure.asStateFlow()
+
     private val _rehearsalAiTip = MutableStateFlow<String?>(null)
     val rehearsalAiTip: StateFlow<String?> = _rehearsalAiTip.asStateFlow()
 
@@ -209,6 +261,9 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
 
     private val _panelFocusSection = MutableStateFlow<String?>(null)
     val panelFocusSection: StateFlow<String?> = _panelFocusSection.asStateFlow()
+
+    private val _pendingVoiceShortcut = MutableStateFlow(false)
+    val pendingVoiceShortcut: StateFlow<Boolean> = _pendingVoiceShortcut.asStateFlow()
 
     private val _activeScreeningType = MutableStateFlow<String?>(null)
     val activeScreeningType: StateFlow<String?> = _activeScreeningType.asStateFlow()
@@ -267,6 +322,45 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
                 _statusBanner.value = "No se pudieron leer algunos textos cifrados del teléfono; el resto de tu diario sigue intacto."
             }
             LocalDiagnostics.record("APP_READY")
+            if (s.onboardingCompleted && autoBackup.shouldRunAutoBackup(s.autoBackupEnabled)) {
+                runAutoBackupInternal(showBanner = false)
+            }
+        }
+
+        // Bind MediaSession / notification controls directly to the live audio engines
+        PlaybackBridge.onPlayPause = { viewModelScope.launch { togglePlaybackFromSystem() } }
+        PlaybackBridge.onNext = { viewModelScope.launch { playAdaptiveRadioNow(forceSkip = true, isUserRetry = true) } }
+        PlaybackBridge.onStop = { viewModelScope.launch { stopAllAudioPlayback() } }
+
+        viewModelScope.launch {
+            combine(audio.state, noiseBed.state) { a, n ->
+                val isPlayingAny = a.isPlaying || n.isActive
+                val active = isPlayingAny || a.isBuffering
+                val title = when {
+                    a.isPlaying || a.isBuffering -> a.customTitle.ifBlank { "Remanso" }
+                    n.isActive -> n.type.label
+                    a.hasTrack -> a.customTitle
+                    else -> "Remanso"
+                }
+                val subtitle = when {
+                    a.isPlaying && n.isActive -> "${a.sourceLabel.ifBlank { "Instrumental" }} + ${n.type.label}"
+                    a.isPlaying -> a.sourceLabel.ifBlank { "Remanso · Instrumental" }
+                    a.isBuffering -> "Preparando pieza instrumental…"
+                    n.isActive -> "Capa reguladora sin conexión"
+                    else -> "En pausa"
+                }
+                PlaybackSessionSnapshot(
+                    active = active,
+                    isPlaying = isPlayingAny,
+                    hasMusicTrack = a.hasTrack,
+                    canSkipNext = a.isAdaptiveStream || a.hasTrack,
+                    title = title,
+                    subtitle = subtitle,
+                    sleepTimerRemainingSeconds = a.remainingSeconds
+                )
+            }.collect { snap ->
+                PlaybackBridge.sync(getApplication(), snap)
+            }
         }
     }
 
@@ -276,9 +370,72 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
                 _showDiscreetPanel.value = false
                 _showSighSheet.value = true
             }
+            "refuge", "audio" -> {
+                _showSighSheet.value = false
+                openDiscreetPanel("audio")
+            }
+            "speak" -> {
+                _showDiscreetPanel.value = false
+                _showSighSheet.value = false
+                _pendingVoiceShortcut.value = true
+            }
             "chat" -> {
                 _showDiscreetPanel.value = false
                 _showSighSheet.value = false
+            }
+        }
+    }
+
+    fun consumePendingVoiceShortcut() {
+        _pendingVoiceShortcut.value = false
+    }
+
+    fun openHistorySearch() { _showHistorySearch.value = true }
+    fun dismissHistorySearch() { _showHistorySearch.value = false }
+    fun reflectHistoryHit(prompt: String) {
+        _showHistorySearch.value = false
+        _showDiscreetPanel.value = false
+        if (prompt.isNotBlank()) sendChatMessage(prompt)
+    }
+
+    fun updateAutoBackupEnabled(enabled: Boolean) {
+        prefs.update { it.copy(autoBackupEnabled = enabled) }
+        if (enabled) runAutoBackupNow()
+        else _statusBanner.value = "Copia automática pausada."
+    }
+
+    fun runAutoBackupNow() {
+        viewModelScope.launch {
+            runAutoBackupInternal(showBanner = true)
+        }
+    }
+
+    private suspend fun runAutoBackupInternal(showBanner: Boolean) {
+        val json = repo.buildExportJson()
+        val ok = autoBackup.saveSnapshot(json)
+        if (ok) LocalDiagnostics.record("AUTO_BACKUP_OK")
+        if (showBanner) {
+            _statusBanner.value = if (ok) "Copia automática cifrada guardada." else "No se pudo guardar la copia."
+        }
+    }
+
+    fun restoreLatestAutoBackup() {
+        viewModelScope.launch {
+            val payload = autoBackup.readLatestSnapshotJson()
+            if (payload.isNullOrBlank()) {
+                _statusBanner.value = "No hay ninguna copia automática disponible."
+                return@launch
+            }
+            try {
+                val count = repo.importFromJson(payload)
+                LocalDiagnostics.record("AUTO_BACKUP_RESTORED")
+                _statusBanner.value = "Historia restaurada ($count registros recuperados)."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Auto backup restore failed", e)
+                LocalDiagnostics.record("AUTO_BACKUP_RESTORE_FAIL", detail = e.javaClass.simpleName)
+                _statusBanner.value = "No se pudo leer la copia automática."
             }
         }
     }
@@ -299,6 +456,39 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissClinicalGuide() { _showClinicalGuide.value = false }
+
+    fun openDecompressPause() {
+        _showDiscreetPanel.value = false
+        _showDecompressPause.value = true
+    }
+
+    fun dismissDecompressPause() { _showDecompressPause.value = false }
+
+    fun openEveningClosure() {
+        _showDiscreetPanel.value = false
+        _showEveningClosure.value = true
+    }
+
+    fun dismissEveningClosure() { _showEveningClosure.value = false }
+
+    fun selectNoiseBedForRitual(type: NoiseBedType) = audioController.selectNoiseBedForRitual(type)
+
+    fun saveEveningClosure(
+        weighed: String,
+        helped: String,
+        tomorrowStep: String,
+        sendToChat: Boolean
+    ) {
+        _showEveningClosure.value = false
+        viewModelScope.launch {
+            repo.saveEveningClosure(weighed, helped, tomorrowStep)
+            _statusBanner.value = "Cierre del día guardado."
+            if (sendToChat) {
+                val prompt = com.example.domain.DailyRituals.buildClosureChatPrompt(weighed, helped, tomorrowStep)
+                sendChatMessage(prompt)
+            }
+        }
+    }
 
     fun exploreClinicalScenario(scenario: ClinicalScenario) {
         _showClinicalGuide.value = false
@@ -377,6 +567,19 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
         if (message.isNotBlank()) _statusBanner.value = message
     }
 
+    fun startVoiceListening(): Boolean {
+        voiceReply.stop()
+        return voiceInput.startListening()
+    }
+
+    fun stopOrCancelVoiceListening(submit: Boolean) {
+        if (submit) voiceInput.stopAndSubmit() else voiceInput.cancel()
+    }
+
+    fun clearVoiceInputError() {
+        voiceInput.clearError()
+    }
+
     fun sendVoiceMessage(spokenText: String) {
         val text = spokenText.trim()
         if (text.isEmpty() || _streamState.value is ChatStreamState.Thinking || _streamState.value is ChatStreamState.Streaming) {
@@ -401,6 +604,36 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
         _statusBanner.value = if (enabled) "Leeré las respuestas en voz alta." else "Lectura automática desactivada."
     }
 
+    fun updateAutoAtmosphereEnabled(enabled: Boolean) {
+        prefs.update { it.copy(autoAtmosphereEnabled = enabled) }
+        if (enabled) audioController.setAtmospherePausedByUser(false)
+        _statusBanner.value = if (enabled) {
+            "Ambiente sutil automático activado."
+        } else {
+            "El ambiente de fondo solo cambiará cuando lo actives."
+        }
+    }
+
+    private fun maybeApplySubtleAtmosphere(
+        isAnxiety: Boolean,
+        isNightRest: Boolean,
+        moodQuadrant: MoodQuadrant? = null
+    ) {
+        val cur = settings.value
+        if (!cur.autoAtmosphereEnabled || cur.soundMuted || audioController.atmospherePausedByUser) return
+        if (audioState.value.isPlaying || audioState.value.isBuffering || noiseBedState.value.isActive) return
+        when {
+            isAnxiety || moodQuadrant == MoodQuadrant.INQUIETO -> {
+                noiseBed.setVolume(0.16f)
+                noiseBed.toggle(NoiseBedType.RAIN)
+            }
+            isNightRest -> {
+                noiseBed.setVolume(0.14f)
+                noiseBed.toggle(NoiseBedType.BROWN)
+            }
+        }
+    }
+
     fun startNewConversation() {
         if (_streamState.value is ChatStreamState.Thinking || _streamState.value is ChatStreamState.Streaming) return
         val last = messages.value.lastOrNull()
@@ -409,9 +642,11 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         voiceReply.stop()
+        voiceInput.cancel()
         liveThreadSummary = ""
         lastSummarizedCount = 0
         lastThinkingMapCount = 0
+        turnState = ConversationTurnState()
         _eligibleDeepenMessageId.value = null
         _calibratableMessageId.value = null
         _isAcuteAnxietyMode.value = false
@@ -528,8 +763,47 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
+            maybeApplySubtleAtmosphere(
+                isAnxiety = fatigue.isAcuteAnxiety || hasSafetySignal,
+                isNightRest = fatigue.state == ConversationState.DESVELO_SUAVE
+            )
+
             val contextSnapshot = repo.recentContextForAi(state = fatigue.state, facets = fatigue.facets)
             val curSettings = settings.value
+            val nowMs = System.currentTimeMillis()
+            val memoryPool = if (curSettings.shareSummaryWithAi) {
+                val anchorItems = groundedAnchors.value.map { a ->
+                    MemoryItem(
+                        text = a.text,
+                        confirmed = true,
+                        ageDays = ((nowMs - a.createdAt).coerceAtLeast(0L)) / 86_400_000L
+                    )
+                }
+                val hypItems = thinkingMap.value.hypotheses
+                    .filter { it.status != HypothesisStatus.DISMISSED }
+                    .map { h ->
+                        MemoryItem(
+                            text = h.text,
+                            confirmed = h.status == HypothesisStatus.CONFIRMED,
+                            ageDays = ((nowMs - h.updatedAt).coerceAtLeast(0L)) / 86_400_000L
+                        )
+                    }
+                anchorItems + hypItems
+            } else {
+                emptyList()
+            }
+            val relevantMemories = ConversationMemory.selectRelevantMemories(memoryPool, text, limit = 3)
+            val suggestedMove = ConversationMemory.suggestMove(
+                fatigue = fatigue,
+                turnState = turnState,
+                currentUserText = text,
+                topMemory = relevantMemories.firstOrNull()
+            )
+            val turnGuidance = ConversationMemory.formatGuidanceForPrompt(
+                turnState = turnState,
+                suggestedMove = suggestedMove,
+                relevantMemories = relevantMemories
+            )
             val reply = companion.streamReply(
                 historyMessages = priorMessages,
                 userText = text,
@@ -540,6 +814,7 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
                 userName = curSettings.userName,
                 replyLength = curSettings.replyLength,
                 preferredDomains = curSettings.preferredDomains,
+                turnGuidance = turnGuidance,
                 onFailover = {
                     if (_streamState.value !is ChatStreamState.Streaming) {
                         _streamState.value = ChatStreamState.Thinking("Buscando respuesta más rápida…")
@@ -552,6 +827,13 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
             // Clear offline flag on retry success
             repo.updateMessage(userMsgId, text, savedOffline = false, showCalmLink = false, inlineCardType = "")
             if (reply.message.isNotBlank()) {
+                turnState = ConversationMemory.recordTurn(
+                    previous = turnState,
+                    replyText = reply.message,
+                    safetyTriggered = hasSafetySignal || reply.safetyTriggered,
+                    suggestedMove = suggestedMove,
+                    hypothesisCandidate = relevantMemories.firstOrNull()?.text.orEmpty()
+                )
                 val modelMsgId = repo.insertMessage(
                     ChatMessage(
                         role = "model",
@@ -823,90 +1105,35 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateHypothesisStatus(id: String, status: HypothesisStatus) {
-        updateThinkingMapInternal { cur ->
-            cur.copy(
-                hypotheses = cur.hypotheses.map {
-                    if (it.id == id) it.copy(status = status, updatedAt = System.currentTimeMillis()) else it
-                },
-                updatedAt = System.currentTimeMillis()
-            )
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.updateHypothesisStatus(cur, id, status) }
     }
 
     fun editHypothesis(id: String, text: String, evolutionNote: String) {
-        updateThinkingMapInternal { cur ->
-            cur.copy(
-                hypotheses = cur.hypotheses.map {
-                    if (it.id == id) it.copy(text = text.take(260), evolutionNote = evolutionNote.take(200), updatedAt = System.currentTimeMillis()) else it
-                },
-                updatedAt = System.currentTimeMillis()
-            )
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.editHypothesis(cur, id, text, evolutionNote) }
     }
 
     fun deleteHypothesis(id: String) {
-        updateThinkingMapInternal { cur ->
-            cur.copy(
-                hypotheses = cur.hypotheses.filterNot { it.id == id },
-                updatedAt = System.currentTimeMillis()
-            )
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.deleteHypothesis(cur, id) }
     }
 
     fun addManualHypothesis(text: String) {
-        val clean = text.trim().take(260)
-        if (clean.isEmpty()) return
-        updateThinkingMapInternal { cur ->
-            cur.copy(
-                hypotheses = (listOf(ThinkingHypothesis(text = clean, status = HypothesisStatus.CONFIRMED)) + cur.hypotheses).take(12),
-                updatedAt = System.currentTimeMillis()
-            )
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.addManualHypothesis(cur, text) ?: cur }
     }
 
     fun addManualTension(poleA: String, poleB: String) {
-        val a = poleA.trim().take(120)
-        val b = poleB.trim().take(120)
-        if (a.isEmpty() || b.isEmpty()) return
-        updateThinkingMapInternal { cur ->
-            cur.copy(
-                tensions = (listOf(ActiveTension(poleA = a, poleB = b)) + cur.tensions).take(6),
-                updatedAt = System.currentTimeMillis()
-            )
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.addManualTension(cur, poleA, poleB) ?: cur }
     }
 
     fun deleteTension(id: String) {
-        updateThinkingMapInternal { cur ->
-            cur.copy(
-                tensions = cur.tensions.filterNot { it.id == id },
-                updatedAt = System.currentTimeMillis()
-            )
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.deleteTension(cur, id) }
     }
 
     fun updateWeeklyQuestion(question: String) {
-        val now = System.currentTimeMillis()
-        updateThinkingMapInternal { cur ->
-            cur.copy(
-                weeklyQuestion = question.trim().take(220),
-                weeklyQuestionUpdatedAt = if (question.isNotBlank()) now else 0L,
-                updatedAt = now
-            )
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.updateWeeklyQuestion(cur, question) }
     }
 
     fun removeThinkingListItem(sectionKey: String, value: String) {
-        updateThinkingMapInternal { cur ->
-            when (sectionKey) {
-                "openThreads" -> cur.copy(openThreads = cur.openThreads.filterNot { it == value })
-                "pastRoots" -> cur.copy(pastRoots = cur.pastRoots.filterNot { it == value })
-                "futureValues" -> cur.copy(futureValues = cur.futureValues.filterNot { it == value })
-                "preferredMetaphors" -> cur.copy(preferredMetaphors = cur.preferredMetaphors.filterNot { it == value })
-                "communicationNotes" -> cur.copy(communicationNotes = cur.communicationNotes.filterNot { it == value })
-                else -> cur
-            }.copy(updatedAt = System.currentTimeMillis())
-        }
+        updateThinkingMapInternal { cur -> ThinkingMapOperations.removeListItem(cur, sectionKey, value) }
     }
 
     fun updateCompanionPace(pace: CompanionPace) {
@@ -915,11 +1142,10 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun acceptNocturnalMedicalNote() {
-        val note = settings.value.pendingNocturnalNote.trim()
-        if (note.isBlank()) return
-        val chapters = MemoryChapters.parse(settings.value.memorySummary)
-        val mergedHealth = if (chapters.health.isBlank()) note else "${chapters.health}\n- $note"
-        val updatedSummary = chapters.copy(health = mergedHealth).compose()
+        val updatedSummary = ThinkingMapOperations.mergeNocturnalMedicalNote(
+            currentSummary = settings.value.memorySummary,
+            pendingNote = settings.value.pendingNocturnalNote
+        ) ?: return
         prefs.update { it.copy(memorySummary = updatedSummary, pendingNocturnalNote = "") }
         _statusBanner.value = "Guardado en Notas para consulta médica."
     }
@@ -931,6 +1157,12 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     fun logMoodQuadrant(quadrant: MoodQuadrant) {
         viewModelScope.launch {
             repo.logMoodQuadrant(quadrant)
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            maybeApplySubtleAtmosphere(
+                isAnxiety = quadrant == MoodQuadrant.INQUIETO,
+                isNightRest = hour >= 23 || hour <= 4,
+                moodQuadrant = quadrant
+            )
             _statusBanner.value = "Anotado: ${quadrant.label}."
         }
     }
@@ -1017,6 +1249,7 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateBackdrop(style: BackdropStyle) { prefs.update { it.copy(backdrop = style) } }
+    fun updateThemeMode(mode: ThemeMode) { prefs.update { it.copy(themeMode = mode) } }
     fun updateAmbientMotion(enabled: Boolean) { prefs.update { it.copy(ambientMotionEnabled = enabled) } }
     fun updateBatterySaver(enabled: Boolean) { prefs.update { it.copy(batterySaver = enabled) } }
     fun updateFlagSecure(enabled: Boolean) {
@@ -1157,182 +1390,25 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
         ReminderScheduler.scheduleDaily(getApplication(), ReminderScheduler.TYPE_CHECKIN, hour, minute, enabled)
     }
 
-    fun setCustomAudio(uri: String, title: String) {
-        val cleanTitle = title.trim().ifEmpty { "Audio propio" }
-        prefs.update { it.copy(customAudioUri = uri, customAudioTitle = cleanTitle, soundMuted = false) }
-        audio.playCustomUri(uri, cleanTitle)
-        _statusBanner.value = "Reproduciendo «$cleanTitle»."
-    }
+    fun setCustomAudio(uri: String, title: String) = audioController.setCustomAudio(uri, title)
 
-    private fun latestUserConversationText(): String =
-        messages.value.lastOrNull { it.role == "user" }?.text.orEmpty()
+    fun useBuiltInGymnopedie() = audioController.useBuiltInGymnopedie()
 
-    private fun playOfflineGymnopedie(reason: String) {
-        val selected = AdaptiveSoundMode.fromKey(settings.value.soundModeKey)
-        audio.playAdaptiveTrack(
-            track = AdaptiveMusicCatalog.builtInGymnopedie,
-            selectedMode = selected,
-            effectiveMode = currentEffectiveSoundMode(selected),
-            isOfflineFallback = true
-        )
-        _statusBanner.value = reason
-    }
-
-    fun useBuiltInGymnopedie() {
-        playOfflineGymnopedie("Sin conexión: suena Gymnopédie No. 1 como respaldo local.")
-    }
-
-    private fun currentEffectiveSoundMode(selected: AdaptiveSoundMode): AdaptiveSoundMode {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val convState = when {
-            _isAcuteAnxietyMode.value -> ConversationState.ANSIEDAD_AGUDA
-            hour >= 23 || hour <= 4 -> ConversationState.DESVELO_SUAVE
-            else -> ConversationState.CALMA_COTIDIANA
-        }
-        return AdaptiveMusicCatalog.resolveEffectiveMode(
-            selectedMode = selected,
-            conversationState = convState,
-            moodQuadrantKey = todayEntry.value?.moodQuadrant.orEmpty(),
-            hourOfDay = hour
-        )
-    }
-
-    fun selectAdaptiveSoundMode(mode: AdaptiveSoundMode) {
-        prefs.update { it.copy(soundModeKey = mode.key) }
-        val effective = currentEffectiveSoundMode(mode)
-        audio.setModeMetadata(mode, effective)
-        if (audioState.value.isPlaying || audioState.value.isBuffering || audioState.value.isAdaptiveStream) {
-            playAdaptiveRadioNow(forceSkip = true, isUserRetry = true)
-        } else {
-            _statusBanner.value = "Clima sonoro: ${mode.label}."
-        }
-    }
-
-    private fun warmOnlineStationsInBackground(effectiveMode: AdaptiveSoundMode) {
-        if (cachedOnlineStations.containsKey(effectiveMode) || _isDiscoveringAudio.value) return
-        viewModelScope.launch {
-            _isDiscoveringAudio.value = true
-            try {
-                val live = AdaptiveMusicCatalog.discoverAdditionalPieces(effectiveMode, limit = 6)
-                if (live.isNotEmpty()) cachedOnlineStations[effectiveMode] = live
-            } finally {
-                _isDiscoveringAudio.value = false
-            }
-        }
-    }
+    fun selectAdaptiveSoundMode(mode: AdaptiveSoundMode) = audioController.selectAdaptiveSoundMode(mode)
 
     fun playAdaptiveRadioNow(
         forceSkip: Boolean = false,
         attemptsLeft: Int = 4,
         isUserRetry: Boolean = false
-    ) {
-        val selectedMode = AdaptiveSoundMode.fromKey(settings.value.soundModeKey)
-        val effectiveMode = currentEffectiveSoundMode(selectedMode)
-        val liked = PreferencesStore.decodeStringSet(settings.value.likedAudioUrlsJson)
-        val disliked = PreferencesStore.decodeStringSet(settings.value.dislikedAudioUrlsJson)
-        val currentUrl = if (forceSkip) audioState.value.customUri else ""
+    ) = audioController.playAdaptiveRadioNow(forceSkip, attemptsLeft, isUserRetry)
 
-        if (isUserRetry) {
-            failedRadioUrls.clear()
-        }
+    fun likeCurrentTrack() = audioController.likeCurrentTrack()
 
-        if (!companion.isOnline()) {
-            playOfflineGymnopedie("Sin internet: suena Gymnopédie No. 1 como respaldo local.")
-            return
-        }
+    fun dislikeCurrentTrack() = audioController.dislikeCurrentTrack()
 
-        val onlinePool = (AdaptiveMusicCatalog.curatedPieces + cachedOnlineStations[effectiveMode].orEmpty())
-            .filterNot { it.isLocal }
-        warmOnlineStationsInBackground(effectiveMode)
+    fun toggleNoiseBed(type: NoiseBedType) = audioController.toggleNoiseBed(type)
 
-        val chosen = AdaptiveMusicCatalog.selectBestPieceForMoment(
-            mode = effectiveMode,
-            conversationText = latestUserConversationText(),
-            pool = onlinePool,
-            currentUrl = currentUrl,
-            likedUrls = liked,
-            dislikedUrls = disliked,
-            excludedUrls = failedRadioUrls,
-            randomSeed = adaptiveTrackSeed++
-        )
-
-        if (chosen == null) {
-            playOfflineGymnopedie("Las piezas en línea no respondieron en esta red; suena Gymnopédie No. 1 como respaldo local.")
-            return
-        }
-
-        _statusBanner.value = "Preparando «${chosen.title}» (${effectiveMode.label})…"
-        viewModelScope.launch {
-            val resolvedUrl = AdaptiveMusicCatalog.resolveDirectStreamUrl(chosen.url)
-            if (resolvedUrl.isNullOrBlank()) {
-                failedRadioUrls.add(chosen.url)
-                if (attemptsLeft > 0) {
-                    playAdaptiveRadioNow(forceSkip = true, attemptsLeft = attemptsLeft - 1, isUserRetry = false)
-                } else {
-                    playOfflineGymnopedie("Las piezas en línea no respondieron en esta red; suena Gymnopédie No. 1 como respaldo local.")
-                }
-                return@launch
-            }
-            prefs.update { it.copy(customAudioUri = chosen.url, customAudioTitle = chosen.title, soundMuted = false) }
-            audio.playAdaptiveTrack(
-                track = chosen,
-                selectedMode = selectedMode,
-                effectiveMode = effectiveMode,
-                resolvedPlaybackUrl = resolvedUrl,
-                isOfflineFallback = false,
-                onStreamFailed = {
-                    failedRadioUrls.add(chosen.url)
-                    if (attemptsLeft > 0) {
-                        playAdaptiveRadioNow(forceSkip = true, attemptsLeft = attemptsLeft - 1, isUserRetry = false)
-                    } else {
-                        playOfflineGymnopedie("Las piezas en línea no respondieron en esta red; suena Gymnopédie No. 1 como respaldo local.")
-                    }
-                },
-                onTrackCompleted = {
-                    playAdaptiveRadioNow(forceSkip = true, attemptsLeft = 3, isUserRetry = false)
-                }
-            )
-        }
-    }
-
-    fun likeCurrentTrack() {
-        val url = audioState.value.customUri
-        if (url.isBlank()) return
-        val liked = PreferencesStore.decodeStringSet(settings.value.likedAudioUrlsJson) + url
-        val disliked = PreferencesStore.decodeStringSet(settings.value.dislikedAudioUrlsJson) - url
-        prefs.update {
-            it.copy(
-                likedAudioUrlsJson = PreferencesStore.encodeStringSet(liked),
-                dislikedAudioUrlsJson = PreferencesStore.encodeStringSet(disliked)
-            )
-        }
-        _statusBanner.value = "Guardada como una opción que te calma."
-    }
-
-    fun dislikeCurrentTrack() {
-        val url = audioState.value.customUri
-        if (url.isBlank()) return
-        val liked = PreferencesStore.decodeStringSet(settings.value.likedAudioUrlsJson) - url
-        val disliked = PreferencesStore.decodeStringSet(settings.value.dislikedAudioUrlsJson) + url
-        prefs.update {
-            it.copy(
-                likedAudioUrlsJson = PreferencesStore.encodeStringSet(liked),
-                dislikedAudioUrlsJson = PreferencesStore.encodeStringSet(disliked)
-            )
-        }
-        _statusBanner.value = "No volverá a sonar primero; cambiando…"
-        playAdaptiveRadioNow(forceSkip = true)
-    }
-
-    fun toggleNoiseBed(type: NoiseBedType) {
-        noiseBed.toggle(type)
-        val active = noiseBed.state.value
-        _statusBanner.value = if (active.isActive) "${active.type.label} activo." else "Capa de fondo apagada."
-    }
-
-    fun setNoiseBedVolume(volume: Float) {
-        noiseBed.setVolume(volume)
-    }
+    fun setNoiseBedVolume(volume: Float) = audioController.setNoiseBedVolume(volume)
 
     fun completeOnboarding(
         userName: String,
@@ -1412,33 +1488,34 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun clearCustomAudio() {
-        audio.release()
-        audio.configureCustomTrack("", "")
-        prefs.update { it.copy(customAudioUri = "", customAudioTitle = "") }
-        _statusBanner.value = "Audio quitado (silencio por defecto)."
+    fun clearCustomAudio() = audioController.clearCustomAudio()
+
+    fun toggleAudioPlayPause() = audioController.toggleAudioPlayPause()
+
+    fun toggleAudioMute() = audioController.toggleAudioMute()
+
+    fun setAudioVolume(vol: Float) = audioController.setAudioVolume(vol)
+
+    fun setSleepTimer(minutes: Int?) = audioController.setSleepTimer(minutes)
+
+    fun toggleCacheCurrentTrack() = audioController.toggleCacheCurrentTrack()
+
+    fun clearAudioCache() = audioController.clearAudioCache()
+
+    private fun togglePlaybackFromSystem() = audioController.togglePlaybackFromSystem()
+
+    private fun stopAllAudioPlayback() = audioController.stopAllAudioPlayback()
+
+    fun updateBiometricEnabled(enabled: Boolean) {
+        prefs.update { it.copy(biometricEnabled = enabled) }
+        _statusBanner.value = if (enabled) "Huella o rostro activados para abrir." else "Solo se pedirá PIN."
     }
 
-    fun toggleAudioPlayPause() {
-        val current = audioState.value
-        if (!current.hasTrack || (current.isOfflineFallback && !current.isPlaying && companion.isOnline())) {
-            playAdaptiveRadioNow(forceSkip = false, isUserRetry = true)
-            return
-        }
-        audio.togglePlayPause()
+    fun unlockWithBiometric() {
+        _isLocked.value = false
+        _pinStatusMessage.value = null
+        LocalDiagnostics.record("BIOMETRIC_UNLOCK")
     }
-
-    fun toggleAudioMute() {
-        audio.toggleMute()
-        prefs.update { it.copy(soundMuted = audio.state.value.isMuted) }
-    }
-
-    fun setAudioVolume(vol: Float) {
-        audio.setVolume(vol)
-        prefs.update { it.copy(soundVolume = vol, soundMuted = vol <= 0.01f) }
-    }
-
-    fun setSleepTimer(minutes: Int?) { audio.setSleepTimer(minutes) }
 
     fun setPin(pin: String) {
         viewModelScope.launch {
@@ -1475,46 +1552,32 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun buildClinicalSummaryText(): String = repo.buildClinicalSummaryText()
 
-    suspend fun buildClinicalPdfCacheFile(): File = withContext(Dispatchers.IO) {
-        val file = ClinicalPdfExporter.generateToCacheFile(
+    suspend fun buildClinicalPdfCacheFile(): File =
+        BackupAndSecurityOperations.generateClinicalPdfCacheFile(
             context = getApplication(),
             settings = settings.value,
             entries = dailyEntries.value,
             screenings = screenings.value,
             thoughts = thoughts.value
         )
-        LocalDiagnostics.record("PDF_EXPORTED")
-        file
-    }
 
-    suspend fun writeClinicalPdfToStream(output: java.io.OutputStream) = withContext(Dispatchers.IO) {
-        ClinicalPdfExporter.writePdf(output, settings.value, dailyEntries.value, screenings.value, thoughts.value)
-        LocalDiagnostics.record("PDF_SAVED_SAF")
-    }
+    suspend fun writeClinicalPdfToStream(output: java.io.OutputStream) =
+        BackupAndSecurityOperations.writeClinicalPdfToStream(
+            output = output,
+            settings = settings.value,
+            entries = dailyEntries.value,
+            screenings = screenings.value,
+            thoughts = thoughts.value
+        )
 
     suspend fun buildExportJson(): String = repo.buildExportJson()
 
-    suspend fun buildEncryptedBackup(passphrase: String): String = withContext(Dispatchers.Default) {
-        val json = repo.buildExportJson()
-        val encrypted = RemansoCrypto.encryptBackupEnvelope(json, passphrase)
-        LocalDiagnostics.record("BACKUP_ENCRYPTED")
-        encrypted
-    }
+    suspend fun buildEncryptedBackup(passphrase: String): String =
+        BackupAndSecurityOperations.encryptBackupJson(repo.buildExportJson(), passphrase)
 
     suspend fun restoreBackup(rawFileContent: String, passphrase: String?): Boolean {
         return try {
-            val payloadJson = withContext(Dispatchers.Default) {
-                val trimmed = rawFileContent.trim()
-                val obj = org.json.JSONObject(trimmed)
-                if (obj.optString("format") == "remanso_encrypted_backup") {
-                    if (passphrase.isNullOrEmpty()) {
-                        throw IllegalArgumentException("Se requiere la contraseña para abrir esta copia cifrada.")
-                    }
-                    RemansoCrypto.decryptBackupEnvelope(trimmed, passphrase)
-                } else {
-                    trimmed
-                }
-            }
+            val payloadJson = BackupAndSecurityOperations.decodeBackupPayload(rawFileContent, passphrase)
             val count = repo.importFromJson(payloadJson)
             LocalDiagnostics.record("BACKUP_RESTORED")
             _statusBanner.value = "Copia restaurada ($count registros recuperados)."
@@ -1564,17 +1627,25 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
             _showSighSheet.value = false
             _showRehearsalDesk.value = false
             _showClinicalGuide.value = false
-            noiseBed.stop()
-            cachedOnlineStations.clear()
-            failedRadioUrls.clear()
+            _showDecompressPause.value = false
+            _showEveningClosure.value = false
+            audioController.resetOnWipe()
+            autoBackup.clearAll()
+            voiceInput.cancel()
+            PlaybackBridge.stopService(getApplication())
+            turnState = ConversationTurnState()
             _statusBanner.value = "Todos tus datos locales fueron borrados."
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        PlaybackBridge.onPlayPause = null
+        PlaybackBridge.onNext = null
+        PlaybackBridge.onStop = null
+        PlaybackBridge.stopService(getApplication())
+        voiceInput.shutdown()
         voiceReply.shutdown()
-        noiseBed.stop()
-        audio.release()
+        audioController.shutdown()
     }
 }

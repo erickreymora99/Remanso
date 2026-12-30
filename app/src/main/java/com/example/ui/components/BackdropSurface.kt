@@ -36,9 +36,18 @@ import com.example.R
 import com.example.data.BackdropStyle
 import com.example.ui.theme.MidnightDeep
 import com.example.ui.theme.OledBlackNight
+import com.example.ui.theme.RemansoPaletteState
 import com.example.ui.theme.RemansoTokens
 import kotlinx.coroutines.delay
 import java.util.Calendar
+
+enum class EmotionalAtmosphere {
+    NEUTRAL,
+    ANXIETY,
+    LOW_MOOD,
+    FOCUS,
+    NIGHT_REST
+}
 
 @Composable
 fun BackdropSurface(
@@ -48,6 +57,7 @@ fun BackdropSurface(
     motionScale: Float = 1f,
     hourOverride: Int? = null,
     isOverlayOpen: Boolean = false,
+    emotionalTone: EmotionalAtmosphere = EmotionalAtmosphere.NEUTRAL,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -72,16 +82,49 @@ fun BackdropSurface(
     }
 
     val hour = hourOverride ?: liveHour
-    val resolvedStyle = remember(style, hour) {
-        RemansoTokens.resolveBackdropForHour(style, hour)
+    val resolvedStyle = remember(style, hour, emotionalTone) {
+        if (style == BackdropStyle.AUTO) {
+            when (emotionalTone) {
+                EmotionalAtmosphere.ANXIETY -> BackdropStyle.CALMA
+                EmotionalAtmosphere.NIGHT_REST -> if (hour in 0..5) BackdropStyle.MADRUGADA else BackdropStyle.NOCTURNO
+                EmotionalAtmosphere.LOW_MOOD -> if (hour in 6..18) BackdropStyle.ATARDECER else BackdropStyle.NOCTURNO
+                EmotionalAtmosphere.FOCUS -> if (hour in 6..17) BackdropStyle.AMANECER else BackdropStyle.NOCTURNO
+                EmotionalAtmosphere.NEUTRAL -> RemansoTokens.resolveBackdropForHour(style, hour)
+            }
+        } else {
+            RemansoTokens.resolveBackdropForHour(style, hour)
+        }
     }
-    val targetVeil = remember(hour, batterySaver) {
-        RemansoTokens.circadianOverlayColor(hour, batterySaver)
+    val isLight = RemansoPaletteState.isLight
+    val targetVeil = remember(hour, batterySaver, isLight) {
+        if (isLight || batterySaver) Color.Transparent
+        else RemansoTokens.circadianOverlayColor(hour, batterySaver)
     }
     val circadianVeil by animateColorAsState(
         targetValue = targetVeil,
         animationSpec = tween(durationMillis = 1500),
         label = "circadian_veil"
+    )
+    val emotionVeilTarget = remember(emotionalTone, batterySaver, isLight) {
+        if (batterySaver) Color.Transparent
+        else if (isLight) when (emotionalTone) {
+            EmotionalAtmosphere.ANXIETY -> Color(0x16385E54)   // soft eucalyptus mist
+            EmotionalAtmosphere.LOW_MOOD -> Color(0x16B48653)  // sunlit parchment warmth
+            EmotionalAtmosphere.FOCUS -> Color(0x104B667D)     // airy morning blue-gray
+            EmotionalAtmosphere.NIGHT_REST -> Color(0x1A6B5740)// warm evening paper shade
+            EmotionalAtmosphere.NEUTRAL -> Color.Transparent
+        } else when (emotionalTone) {
+            EmotionalAtmosphere.ANXIETY -> Color(0x1E1A3242)   // whisper-quiet cool slate
+            EmotionalAtmosphere.LOW_MOOD -> Color(0x1A2E201C)  // gentle warm amber-dusk
+            EmotionalAtmosphere.FOCUS -> Color(0x12192B3D)     // subtle clear blue-slate
+            EmotionalAtmosphere.NIGHT_REST -> Color(0x280B101D)// soft melatonin-friendly dusk
+            EmotionalAtmosphere.NEUTRAL -> Color.Transparent
+        }
+    }
+    val emotionVeil by animateColorAsState(
+        targetValue = emotionVeilTarget,
+        animationSpec = tween(durationMillis = 2200),
+        label = "emotion_veil"
     )
     val effectiveMotionScale = if (batterySaver || overrideResId != null) 0f else motionScale
     val tiltOffset by rememberTiltParallax(enabled = effectiveMotionScale > 0f)
@@ -141,19 +184,30 @@ fun BackdropSurface(
                                     }
                                 }
                         )
-                        // Soft midnight veil ensuring effortless reading contrast at all hours
+                        // Soft veil ensuring effortless reading contrast at all hours (linen in daylight, midnight at night)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color(0x7808111E),
-                                            0.38f to Color(0x4E0A1423),
-                                            0.76f to Color(0x9808111E),
-                                            1.0f to Color(0xD4070F1B)
+                                    if (isLight) {
+                                        Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color(0xCCF7F2E8),
+                                                0.38f to Color(0xB8F5EFE4),
+                                                0.76f to Color(0xDCF2ECE0),
+                                                1.0f to Color(0xEEF0E8D9)
+                                            )
                                         )
-                                    )
+                                    } else {
+                                        Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color(0x7808111E),
+                                                0.38f to Color(0x4E0A1423),
+                                                0.76f to Color(0x9808111E),
+                                                1.0f to Color(0xD4070F1B)
+                                            )
+                                        )
+                                    }
                                 )
                         )
                     } else {
@@ -161,13 +215,19 @@ fun BackdropSurface(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color(0xFF0C1829), Color(0xFF0E1E2B), Color(0xFF09131E))
-                                    )
+                                    if (isLight) {
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color(0xFFF7F2E8), Color(0xFFF2ECE0), Color(0xFFECE4D4))
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color(0xFF0C1829), Color(0xFF0E1E2B), Color(0xFF09131E))
+                                        )
+                                    }
                                 )
                         )
                     }
-                    if (effectiveMotionScale > 0f) {
+                    if (effectiveMotionScale > 0f && !isLight) {
                         AmbientBackdropLayer(
                             style = scene,
                             motionScale = effectiveMotionScale,
@@ -183,6 +243,9 @@ fun BackdropSurface(
         // Smooth circadian mesopic tint protecting melatonin (DLMO) after dusk
         if (circadianVeil != Color.Transparent) {
             Box(modifier = Modifier.fillMaxSize().background(circadianVeil))
+        }
+        if (emotionVeil != Color.Transparent) {
+            Box(modifier = Modifier.fillMaxSize().background(emotionVeil))
         }
 
         content()

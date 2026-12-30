@@ -194,7 +194,8 @@ class GeminiCompanion(private val context: Context) {
         userName: String = "",
         replyLength: ReplyLength = ReplyLength.BALANCED,
         preferredDomains: String = "",
-        currentUserText: String = ""
+        currentUserText: String = "",
+        turnGuidance: String = ""
     ): Content {
         val cleanName = userName.trim()
         val person = cleanName.ifBlank { "la persona" }
@@ -304,7 +305,7 @@ $optionalRuleBlock
 - Presencia natural: NO repitas descargos robóticos como "como IA" salvo si pregunta directamente qué eres. Puedes aclarar con naturalidad cuándo una hipótesis es orientativa y no un diagnóstico médico. $nameDirective Nunca pidas datos personales sensibles.
 
 VALORES VÁLIDOS PARA "card": "" (solo texto), "BREATHING" (ansiedad/ahogo), "CIRCADIAN" (sueño/descanso), "REFRAME" (autocrítica), "MICRO_STEP" (parálisis), "MUSIC" (pedir música), "SCREENING" (cribado disponible), "SUPPORT" (riesgo/desesperanza).
-$threadSection
+$threadSection${if (turnGuidance.isNotBlank()) "\nGUÍA DEL TURNO ACTUAL (MEMORIA ACTIVA, NO LA RECITES):\n$turnGuidance\n" else ""}
 CONTEXTO DE FONDO (NO ES UN GUION — ÚSALO SOLO SI APORTA CONTINUIDAD REAL AL TEMA ACTUAL):
 ${contextSnapshot.ifBlank { "Sin notas previas guardadas todavía." }}
 """.trimIndent()
@@ -538,6 +539,7 @@ ${contextSnapshot.ifBlank { "Sin notas previas guardadas todavía." }}
         userName: String = "",
         replyLength: ReplyLength = ReplyLength.BALANCED,
         preferredDomains: String = "",
+        turnGuidance: String = "",
         onFailover: () -> Unit = {},
         onChunk: (String) -> Unit
     ): CompanionReply {
@@ -554,7 +556,8 @@ ${contextSnapshot.ifBlank { "Sin notas previas guardadas todavía." }}
             userName = userName,
             replyLength = replyLength,
             preferredDomains = preferredDomains,
-            currentUserText = userText
+            currentUserText = userText,
+            turnGuidance = turnGuidance
         )
 
         // Thought-first adaptive routing with high-quality LOW fallback:
@@ -839,16 +842,16 @@ ${contextSnapshot.ifBlank { "Sin notas previas guardadas todavía." }}
     }
 
     /**
-     * Optional live Gemini concrete, zero-pressure tip inside Mesa de ensayo.
+     * Optional live Gemini concrete, zero-pressure tip inside Preparar un momento.
      */
     suspend fun rehearsalTip(lensLabel: String, focus: String, lowEnergy: Boolean, userName: String = ""): String {
         val who = userName.trim().ifBlank { "Esta persona" }
         val energyLine = if (lowEnergy) "Hoy tiene poca energía: prioriza soltura y calma mínima." else "Energía normal: ofrece un solo foco concreto."
         val prompt = """
-            Da un solo consejo práctico y muy breve (máximo 2 frases, español cercano) para $who en su Mesa de ensayo.
-            Enfoque: $lensLabel. Qué quiere practicar: ${focus.ifBlank { "un paso breve" }}.
+            Da un solo consejo práctico y muy breve (máximo 2 frases, español cercano) para $who al preparar un momento importante.
+            Contexto: $lensLabel. Qué quiere encarar: ${focus.ifBlank { "un paso breve" }}.
             $energyLine
-            Sin tono de profesor estricto ni clichés motivacionales.
+            Sin tono estricto ni clichés motivacionales.
         """.trimIndent()
         return runWithFallback(
             primary = rehearsalPrimaryModel,

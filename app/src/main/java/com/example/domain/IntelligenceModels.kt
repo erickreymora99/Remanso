@@ -127,27 +127,27 @@ enum class RehearsalLens(
 ) {
     INSTRUMENT(
         key = "instrumento",
-        label = "Cello / Piano",
-        subtitle = "Pasajes, arco y calma",
-        defaultPromptHint = "Ej. compases 12-16 de Burgmüller, mano izquierda…"
+        label = "Enfoque o tarea",
+        subtitle = "Dividir un pendiente pesado",
+        defaultPromptHint = "Ej. terminar un informe, ordenar la semana…"
     ),
     VOICE(
         key = "canto",
-        label = "Canto",
-        subtitle = "Aire, resonancia y soltura",
-        defaultPromptHint = "Ej. entrada aguda sin apretar mandíbula…"
+        label = "Presentación",
+        subtitle = "Hablar con voz firme y tranquila",
+        defaultPromptHint = "Ej. abrir la reunión o explicar una idea…"
     ),
     CONDUCTING(
         key = "direccion",
-        label = "Dirección",
-        subtitle = "Gestos claros y partitura",
-        defaultPromptHint = "Ej. cambio de compás y entrada de cuerdas…"
+        label = "Reunión o grupo",
+        subtitle = "Coordinar sin cargar de más",
+        defaultPromptHint = "Ej. alinear al equipo o marcar tiempos…"
     ),
     CONVERSATION(
         key = "conversacion",
-        label = "Conversación",
+        label = "Charla difícil",
         subtitle = "Poner límites con serenidad",
-        defaultPromptHint = "Ej. cómo explicarle al médico el cansancio…"
+        defaultPromptHint = "Ej. decir que no a tiempo o pedir apoyo…"
     )
 }
 
@@ -167,31 +167,31 @@ object RehearsalDeskEngine {
     ): List<RehearsalStep> {
         val cleanFocus = focus.trim().ifEmpty {
             when (lens) {
-                RehearsalLens.INSTRUMENT -> "una frase corta"
-                RehearsalLens.VOICE -> "dos compases cómodos"
-                RehearsalLens.CONDUCTING -> "el arranque y la respiración previa"
+                RehearsalLens.INSTRUMENT -> "el primer bloque pequeño"
+                RehearsalLens.VOICE -> "el inicio de lo que vas a decir"
+                RehearsalLens.CONDUCTING -> "el objetivo principal del encuentro"
                 RehearsalLens.CONVERSATION -> "lo esencial que quieres decir"
             }
         }
         val slowSuffix = if (lowEnergy) " Sin exigir perfección hoy." else ""
         return when (lens) {
             RehearsalLens.INSTRUMENT -> listOf(
-                RehearsalStep(1, "Soltar hombros y manos", "Dos exhalaciones largas antes de tocar la primera nota.$slowSuffix"),
-                RehearsalStep(2, "Mirar solo «$cleanFocus»", "Léele en silencio 20 segundos antes de sonar; elige un tempo realmente cómodo."),
-                RehearsalStep(3, "Pasar despacio una vez", if (minutes <= 5) "Una sola pasada lenta sin detenerte a juzgar cada nota." else "Tres pasadas lentas: primero ritmo, luego timbre, luego calma."),
-                RehearsalStep(4, "Cerrar con una nota limpia", "Termina dejando que vibre el último sonido. Eso ya contó como ensayo.")
+                RehearsalStep(1, "Soltar hombros y pantalla", "Dos exhalaciones largas antes de empezar; aleja notificaciones un momento.$slowSuffix"),
+                RehearsalStep(2, "Elegir solo «$cleanFocus»", "Deja el resto para después y quédate con un único paso concreto."),
+                RehearsalStep(3, "Avanzar sin prisa", if (minutes <= 5) "Solo 5 minutos de avance real, sin juzgar el ritmo." else "Trabaja en calma $minutes min y detente cuando suene la pausa."),
+                RehearsalStep(4, "Cerrar y reconocer", "Anota en una línea qué quedó hecho. Eso ya contó como avance.")
             )
             RehearsalLens.VOICE -> listOf(
-                RehearsalStep(1, "Aflojar mandíbula y cuello", "Exhala largo como un suspiro suave; deja caer el peso de la lengua."),
-                RehearsalStep(2, "Respirar el fraseo de «$cleanFocus»", "Habla o susurra el texto sin cantar para encontrar el acento natural."),
-                RehearsalStep(3, "Probar con poco volumen", if (lowEnergy) "Canta a media voz un solo fragmento sin buscar potencia." else "Sube despacio buscando espacio y resonancia, nunca fuerza."),
-                RehearsalStep(4, "Soltar la garganta", "Agua, silencio breve y reconocer el avance real de hoy.")
+                RehearsalStep(1, "Aflojar mandíbula y cuello", "Exhala largo como un suspiro suave; suelta tensión antes de hablar."),
+                RehearsalStep(2, "Resumir la idea de «$cleanFocus»", "Dila en una sola frase clara y natural, sin memorizar palabra por palabra."),
+                RehearsalStep(3, "Probar en voz tranquila", if (lowEnergy) "Repasa solo los primeros 30 segundos con poco volumen." else "Ensáyala dos veces haciendo pausas reales para respirar."),
+                RehearsalStep(4, "Tomar agua y pausar", "No necesitas sonar perfecto: basta con sonar claro y presente.")
             )
             RehearsalLens.CONDUCTING -> listOf(
-                RehearsalStep(1, "Anclar pies y respiración", "Visualiza el pulso antes de levantar las manos; el silencio previo dirige."),
-                RehearsalStep(2, "Marcar «$cleanFocus» sin partitura", "Traza solo los puntos de apoyo y la mirada que da calma al grupo."),
-                RehearsalStep(3, "Limpiar una sola indicación", if (minutes <= 5) "Simplifica el gesto más cargado para que se entienda con menos esfuerzo." else "Repasa el inicio, la transición difícil y el cierre respirando con el fraseo."),
-                RehearsalStep(4, "Anotar una idea clara", "Escribe en una línea qué se sintió fluido para recordarlo después.")
+                RehearsalStep(1, "Anclar pies y respiración", "Visualiza el ritmo del encuentro antes de empezar; tu calma marca el tono."),
+                RehearsalStep(2, "Definir «$cleanFocus» en una línea", "Si solo saliera una cosa clara de esta reunión, ¿cuál sería?"),
+                RehearsalStep(3, "Soltar carga extra", if (minutes <= 5) "Elige un solo punto para cerrar hoy y pospone lo accesorio." else "Ordena apertura, punto clave y próximo paso concreto."),
+                RehearsalStep(4, "Cerrar con claridad", "Deja por escrito el siguiente acuerdo para no cargarlo en la cabeza.")
             )
             RehearsalLens.CONVERSATION -> listOf(
                 RehearsalStep(1, "Bajar revoluciones del cuerpo", "Una respiración larga: no necesitas responder ni convencer de inmediato."),
@@ -307,7 +307,7 @@ object ContextualWhisperEngine {
                 candidates.add(
                     ContextualWhisper(
                         key = "rehearsal_desk",
-                        label = "Mesa de ensayo",
+                        label = "Preparar un momento",
                         action = WhisperAction.OPEN_REHEARSAL
                     )
                 )
@@ -338,7 +338,7 @@ object ContextualWhisperEngine {
             candidates.add(
                 ContextualWhisper(
                     key = "rehearsal_alt",
-                    label = "Mesa de ensayo",
+                    label = "Preparar un momento",
                     action = WhisperAction.OPEN_REHEARSAL
                 )
             )

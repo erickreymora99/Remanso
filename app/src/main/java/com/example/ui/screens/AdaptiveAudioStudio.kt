@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -64,9 +66,12 @@ import androidx.compose.ui.unit.sp
 import com.example.ai.GeminiCompanion
 import com.example.audio.AdaptiveSoundMode
 import com.example.audio.AmbientAudioEngine
+import com.example.audio.AudioCacheManager
+import com.example.audio.AudioCacheState
 import com.example.audio.AudioUiState
 import com.example.audio.NoiseBedType
 import com.example.audio.NoiseBedUiState
+import com.example.audio.SleepTimerHelper
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CreamText
@@ -91,6 +96,9 @@ import com.example.ui.theme.WarmCare
 fun AdaptiveAudioStudio(
     audioState: AudioUiState,
     noiseBedState: NoiseBedUiState,
+    audioCacheState: AudioCacheState = AudioCacheState(),
+    autoAtmosphereEnabled: Boolean = true,
+    onToggleAutoAtmosphere: (Boolean) -> Unit = {},
     selectedSoundMode: AdaptiveSoundMode,
     isDiscoveringAudio: Boolean,
     likedUrls: Set<String>,
@@ -101,6 +109,8 @@ fun AdaptiveAudioStudio(
     onSkipNextTrack: () -> Unit,
     onLikeCurrentTrack: () -> Unit,
     onDislikeCurrentTrack: () -> Unit,
+    onToggleCacheCurrentTrack: () -> Unit = {},
+    onClearAudioCache: () -> Unit = {},
     onToggleNoiseBed: (NoiseBedType) -> Unit,
     onSetNoiseBedVolume: (Float) -> Unit,
     onPickAudio: () -> Unit,
@@ -113,6 +123,9 @@ fun AdaptiveAudioStudio(
     var showYtMusic by remember { mutableStateOf(aiMusicSuggestions.isNotEmpty()) }
     val isGymnopedie = audioState.customUri == AmbientAudioEngine.BUILTIN_GYMNOPEDIE_KEY
     val isLiked = audioState.customUri in likedUrls
+    val isCached = audioCacheState.isCached(audioState.customUri)
+    val isDownloading = audioCacheState.isDownloading(audioState.customUri)
+    val canCacheCurrent = audioState.hasTrack && audioState.isAdaptiveStream && !isGymnopedie && !audioState.isOfflineFallback
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -225,39 +238,59 @@ fun AdaptiveAudioStudio(
             }
 
             if (audioState.hasTrack) {
-                // Lightweight local feedback strip (learns what calms you)
+                // Lightweight local feedback strip (learns what calms you & saves favorites offline)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (audioState.isOfflineFallback) {
-                        FeedbackTextPill(
-                            label = "Reintentar en línea",
-                            icon = Icons.Rounded.Refresh,
-                            highlighted = true,
-                            modifier = Modifier.testTag("studio_retry_radio_btn"),
-                            onClick = onPlayAdaptiveRadio
-                        )
-                    } else {
-                        FeedbackTextPill(
-                            label = if (isLiked) "Te calma" else "Me calma",
-                            icon = Icons.Rounded.FavoriteBorder,
-                            highlighted = isLiked,
-                            modifier = Modifier.testTag("studio_like_btn"),
-                            onClick = onLikeCurrentTrack
-                        )
-                        if (!isGymnopedie) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (audioState.isOfflineFallback) {
                             FeedbackTextPill(
-                                label = "Evitar",
-                                icon = Icons.Rounded.Block,
-                                highlighted = false,
-                                modifier = Modifier.testTag("studio_dislike_btn"),
-                                onClick = onDislikeCurrentTrack
+                                label = "Reintentar en línea",
+                                icon = Icons.Rounded.Refresh,
+                                highlighted = true,
+                                modifier = Modifier.testTag("studio_retry_radio_btn"),
+                                onClick = onPlayAdaptiveRadio
                             )
+                        } else {
+                            FeedbackTextPill(
+                                label = if (isLiked) "Te calma" else "Me calma",
+                                icon = Icons.Rounded.FavoriteBorder,
+                                highlighted = isLiked,
+                                modifier = Modifier.testTag("studio_like_btn"),
+                                onClick = onLikeCurrentTrack
+                            )
+                            if (canCacheCurrent) {
+                                FeedbackTextPill(
+                                    label = when {
+                                        isDownloading -> "Guardando…"
+                                        isCached -> "Offline"
+                                        else -> "Guardar"
+                                    },
+                                    icon = if (isCached) Icons.Rounded.CloudDone else Icons.Rounded.CloudDownload,
+                                    highlighted = isCached,
+                                    modifier = Modifier.testTag("studio_cache_btn"),
+                                    onClick = onToggleCacheCurrentTrack
+                                )
+                            }
+                            if (!isGymnopedie) {
+                                FeedbackTextPill(
+                                    label = "Evitar",
+                                    icon = Icons.Rounded.Block,
+                                    highlighted = false,
+                                    modifier = Modifier.testTag("studio_dislike_btn"),
+                                    onClick = onDislikeCurrentTrack
+                                )
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.weight(1f))
                     TextButton(
                         onClick = onClearCustomAudio,
                         modifier = Modifier.height(48.dp)
@@ -276,20 +309,43 @@ fun AdaptiveAudioStudio(
                     )
                 )
 
+            }
+
+            if (audioState.hasTrack || noiseBedState.isActive) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Apagar en:", style = MaterialTheme.typography.labelSmall, color = DimMistText)
-                    listOf(null to "∞", 15 to "15 m", 30 to "30 m").forEach { (mins, label) ->
+                    Text(
+                        text = if (audioState.remainingSeconds > 0) {
+                            val label = SleepTimerHelper.formatCountdown(audioState.remainingSeconds)
+                            if (audioState.remainingSeconds <= SleepTimerHelper.FADE_WINDOW_SECONDS) {
+                                "Atenuando · $label"
+                            } else {
+                                "Apagar · $label"
+                            }
+                        } else {
+                            "Apagar en:"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (audioState.remainingSeconds > 0) AmberAccent else DimMistText,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    SleepTimerHelper.OPTIONS_MINUTES.forEach { mins ->
+                        val label = when (mins) {
+                            null -> "∞"
+                            else -> "${mins}m"
+                        }
                         val active = audioState.sleepTimerMinutes == mins
                         Column(
                             modifier = Modifier
                                 .height(48.dp)
                                 .semantics { selected = active }
                                 .clickable(role = Role.Button) { onSetSleepTimer(mins) }
-                                .padding(horizontal = 4.dp),
+                                .padding(horizontal = 4.dp)
+                                .testTag("sleep_timer_${mins ?: "off"}"),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -307,6 +363,28 @@ fun AdaptiveAudioStudio(
                                     .background(AmberAccent.copy(alpha = 0.85f))
                             )
                         }
+                    }
+                }
+            }
+
+            if (audioCacheState.cachedUrls.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Sin red: ${audioCacheState.cachedUrls.size} ${if (audioCacheState.cachedUrls.size == 1) "pieza" else "piezas"} · ${AudioCacheManager.formatBytes(audioCacheState.totalBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DimMistText
+                    )
+                    TextButton(
+                        onClick = onClearAudioCache,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("studio_clear_cache_btn")
+                    ) {
+                        Text("Limpiar", color = DimMistText, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -425,25 +503,41 @@ fun AdaptiveAudioStudio(
                     )
                 }
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clickable(role = Role.Switch) { onToggleAutoAtmosphere(!autoAtmosphereEnabled) }
+                    .testTag("toggle_auto_atmosphere"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Ambiente sutil automático",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CreamText.copy(alpha = 0.90f)
+                    )
+                    Text(
+                        text = "Acompaña en volumen muy bajo según tu estado o la noche",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DimMistText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = autoAtmosphereEnabled,
+                    onCheckedChange = onToggleAutoAtmosphere
+                )
+            }
         }
 
-        // Compact source switcher row (exact instrumental selection + user local file; Gymnopédie is offline fallback)
+        // Clean single-row source switcher (main play/skip controls already manage instrumental streaming above)
         Column(modifier = Modifier.fillMaxWidth()) {
             EditorialActionRow(
-                label = "Elegir pieza para este momento",
-                detail = when {
-                    audioState.isAdaptiveStream && audioState.isPlaying -> "En curso"
-                    audioState.isOfflineFallback -> "Reintentar"
-                    else -> "Instrumental"
-                },
-                icon = Icons.Rounded.GraphicEq,
-                accent = SagePrimary,
-                modifier = Modifier.testTag("panel_adaptive_radio_btn"),
-                onClick = onPlayAdaptiveRadio
-            )
-            EditorialActionRow(
-                label = "Archivo de mi teléfono",
-                detail = if (!audioState.isAdaptiveStream && !isGymnopedie && audioState.hasTrack) "Cargado" else "Elegir",
+                label = "Audio de tu teléfono",
+                detail = if (!audioState.isAdaptiveStream && !isGymnopedie && audioState.hasTrack) "Cargado" else "Elegir archivo",
                 icon = Icons.Rounded.FolderOpen,
                 accent = MistText,
                 showBottomRule = false,

@@ -8,15 +8,22 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.ai.configureAppCheck
 import com.example.ui.RemansoApp
+import com.example.ui.components.rememberAmbientLightLux
 import com.example.ui.theme.RemansoTheme
+import com.example.ui.theme.RemansoTokens
 import com.example.viewmodel.RemansoViewModel
 import com.example.widget.RemansoWidgetProvider
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
     private val viewModel: RemansoViewModel by viewModels()
@@ -49,7 +56,23 @@ class MainActivity : ComponentActivity() {
         handleWidgetIntent(intent)
 
         setContent {
-            RemansoTheme {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val ambientLightLux by rememberAmbientLightLux(enabled = settings.ambientLightOptIn)
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            val isLight = RemansoTokens.resolveIsLightTheme(
+                themeMode = settings.themeMode,
+                hourOfDay = hour,
+                batterySaver = settings.batterySaver,
+                ambientLightLux = ambientLightLux
+            )
+
+            LaunchedEffect(isLight) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = isLight
+                controller.isAppearanceLightNavigationBars = isLight
+            }
+
+            RemansoTheme(lightTheme = isLight) {
                 RemansoApp(vm = viewModel)
             }
         }

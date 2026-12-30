@@ -1,12 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.OpenableColumns
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -36,24 +34,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Assessment
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,50 +72,51 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.ai.GeminiCompanion
 import com.example.audio.AdaptiveSoundMode
+import com.example.audio.AudioCacheState
 import com.example.audio.AudioUiState
 import com.example.audio.NoiseBedType
 import com.example.audio.NoiseBedUiState
+import com.example.data.AutoBackupStatus
 import com.example.data.BackdropStyle
-import com.example.data.PreferencesStore
 import com.example.data.BookItem
 import com.example.data.DailyEntry
 import com.example.data.GroundedAnchor
+import com.example.data.PreferencesStore
 import com.example.data.PublicDomainQuote
 import com.example.data.RemansoSettings
 import com.example.data.ScreeningResult
+import com.example.data.ThemeMode
 import com.example.diagnostics.LocalDiagnostics
 import com.example.domain.CircadianReport
 import com.example.domain.HypothesisStatus
 import com.example.domain.LivingThinkingMap
 import com.example.domain.PersonalMapReport
 import com.example.domain.SundayLetter
-import com.example.ui.components.ActogramChart
-import com.example.ui.components.EmotionalDensityMap
-import com.example.ui.components.LivingThinkingMapSection
-import com.example.ui.components.MonthlyScoreChart
 import com.example.ui.components.RemansoHaptics
-import com.example.ui.components.SundayLetterSection
 import com.example.ui.theme.AmberAccent
-import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.CreamText
 import com.example.ui.theme.DimMistText
 import com.example.ui.theme.LoraFontFamily
+import com.example.ui.theme.MidnightBorder
 import com.example.ui.theme.MidnightCanvas
 import com.example.ui.theme.MidnightDeep
 import com.example.ui.theme.MidnightSurface
@@ -131,12 +125,11 @@ import com.example.ui.theme.MistText
 import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SagePrimary
 import com.example.ui.theme.WarmCare
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.OutputStream
 import java.util.Locale
-
-private val PANEL_CHAPTERS = listOf("Cuaderno", "Refugio", "Ajustes")
 
 private fun initialTabForSection(section: String?): Int = when (section) {
     "audio", "music", "library" -> 1
@@ -149,9 +142,13 @@ private fun initialTabForSection(section: String?): Int = when (section) {
 @Composable
 fun DiscreetPanelSheet(
     initialSection: String?,
+    asSidePane: Boolean = false,
+    sidePaneWidth: Dp = 420.dp,
     settings: RemansoSettings,
     audioState: AudioUiState,
     noiseBedState: NoiseBedUiState = NoiseBedUiState(),
+    audioCacheState: AudioCacheState = AudioCacheState(),
+    autoBackupStatus: AutoBackupStatus = AutoBackupStatus(),
     isDiscoveringAudio: Boolean = false,
     circadianReport: CircadianReport,
     dailyEntries: List<DailyEntry> = emptyList(),
@@ -182,6 +179,8 @@ fun DiscreetPanelSheet(
     onReflectSundayLetter: (String) -> Unit = {},
     onOpenRehearsalDesk: () -> Unit = {},
     onOpenClinicalGuide: () -> Unit = {},
+    onOpenDecompressPause: () -> Unit = {},
+    onOpenEveningClosure: () -> Unit = {},
     onSaveAnchor: (String) -> Unit = {},
     onDeleteAnchor: (String) -> Unit = {},
     onSetCustomAudio: (String, String) -> Unit,
@@ -190,8 +189,11 @@ fun DiscreetPanelSheet(
     onSkipNextTrack: () -> Unit = {},
     onLikeCurrentTrack: () -> Unit = {},
     onDislikeCurrentTrack: () -> Unit = {},
+    onToggleCacheCurrentTrack: () -> Unit = {},
+    onClearAudioCache: () -> Unit = {},
     onToggleNoiseBed: (NoiseBedType) -> Unit = {},
     onSetNoiseBedVolume: (Float) -> Unit = {},
+    onToggleAutoAtmosphere: (Boolean) -> Unit = {},
     onClearCustomAudio: () -> Unit,
     onToggleAudioPlayPause: () -> Unit,
     onSetAudioVolume: (Float) -> Unit,
@@ -227,10 +229,16 @@ fun DiscreetPanelSheet(
     onRemoveThinkingListItem: (String, String) -> Unit = { _, _ -> },
     onLockNow: () -> Unit,
     onUpdateBackdrop: (BackdropStyle) -> Unit,
+    onUpdateThemeMode: (ThemeMode) -> Unit = {},
     onUpdateAmbientMotion: (Boolean) -> Unit,
     onUpdateBatterySaver: (Boolean) -> Unit,
     onUpdateAmbientLightOptIn: (Boolean) -> Unit = {},
     onUpdateFlagSecure: (Boolean) -> Unit,
+    onUpdateBiometricEnabled: (Boolean) -> Unit = {},
+    onOpenHistorySearch: () -> Unit = {},
+    onUpdateAutoBackupEnabled: (Boolean) -> Unit = {},
+    onRunAutoBackupNow: () -> Unit = {},
+    onRestoreLatestAutoBackup: () -> Unit = {},
     onUpdateSleepReminder: (Boolean, Int, Int) -> Unit,
     onUpdateMorningLightReminder: (Boolean, Int, Int) -> Unit,
     onUpdateSupportContact: (String, String, String) -> Unit,
@@ -389,54 +397,62 @@ fun DiscreetPanelSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MidnightCanvas.copy(alpha = 0.86f),
-        contentColor = CreamText,
-        dragHandle = null
-    ) {
+    val chapterLabels = listOf(
+        stringResource(R.string.panel_tab_notebook),
+        stringResource(R.string.panel_tab_refuge),
+        stringResource(R.string.panel_tab_settings)
+    )
+    val panelTitle = stringResource(R.string.panel_title)
+    val panelSubtitle = stringResource(R.string.panel_subtitle)
+    val lockDesc = stringResource(R.string.cd_lock_now)
+    val searchDesc = stringResource(R.string.cd_search_history)
+    val closeDesc = stringResource(R.string.cd_close_panel)
+
+    val panelBody: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (asSidePane) Modifier.fillMaxHeight() else Modifier)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            MidnightCanvas.copy(alpha = 0.84f),
-                            MidnightDeep.copy(alpha = 0.94f)
+                            MidnightCanvas.copy(alpha = if (asSidePane) 0.90f else 0.84f),
+                            MidnightDeep.copy(alpha = if (asSidePane) 0.96f else 0.94f)
                         )
                     )
                 )
+                .then(if (asSidePane) Modifier.statusBarsPadding() else Modifier)
                 .navigationBarsPadding()
         ) {
-            // Whisper-quiet editorial drag handle pill
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
+            if (!asSidePane) {
+                // Whisper-quiet editorial drag handle pill
                 Box(
                     modifier = Modifier
-                        .width(36.dp)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(MistText.copy(alpha = 0.24f))
-                )
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(MistText.copy(alpha = 0.24f))
+                    )
+                }
             }
 
             // Serif masthead
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                    .padding(start = 24.dp, end = 12.dp, top = if (asSidePane) 16.dp else 6.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Panel discreto",
+                        text = panelTitle,
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontFamily = LoraFontFamily,
                             fontSize = 26.sp
@@ -444,7 +460,7 @@ fun DiscreetPanelSheet(
                         color = CreamText
                     )
                     Text(
-                        text = "Tu archivo tranquilo, apartado del inicio",
+                        text = panelSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = DimMistText
                     )
@@ -454,16 +470,24 @@ fun DiscreetPanelSheet(
                         IconButton(onClick = onLockNow, modifier = Modifier.testTag("panel_lock_now_btn")) {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
-                                contentDescription = "Cerrar con llave",
+                                contentDescription = lockDesc,
                                 tint = AmberAccent.copy(alpha = 0.85f),
                                 modifier = Modifier.size(19.dp)
                             )
                         }
                     }
+                    IconButton(onClick = onOpenHistorySearch, modifier = Modifier.testTag("panel_search_btn")) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = searchDesc,
+                            tint = MistText.copy(alpha = 0.85f),
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                     IconButton(onClick = onDismiss, modifier = Modifier.testTag("panel_close_btn")) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cerrar panel",
+                            contentDescription = closeDesc,
                             tint = MistText.copy(alpha = 0.85f),
                             modifier = Modifier.size(21.dp)
                         )
@@ -484,7 +508,7 @@ fun DiscreetPanelSheet(
             ) {
                 val tabSpacing = 24.dp
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val tabWidth = (maxWidth - tabSpacing * (PANEL_CHAPTERS.size - 1)) / PANEL_CHAPTERS.size
+                    val tabWidth = (maxWidth - tabSpacing * (chapterLabels.size - 1)) / chapterLabels.size
                     val indicatorOffset by animateDpAsState(
                         targetValue = (tabWidth + tabSpacing) * selectedTab,
                         animationSpec = spring(
@@ -498,7 +522,7 @@ fun DiscreetPanelSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(tabSpacing)
                         ) {
-                            PANEL_CHAPTERS.forEachIndexed { idx, label ->
+                            chapterLabels.forEachIndexed { idx, label ->
                                 val active = selectedTab == idx
                                 Box(
                                     modifier = Modifier
@@ -605,10 +629,7 @@ fun DiscreetPanelSheet(
                 ) { tab ->
                     when (tab) {
                         0 -> NotebookChapterContent(
-                            rehearsalSubtitle = if (
-                                settings.preferredDomains.contains("cello", ignoreCase = true) ||
-                                settings.preferredDomains.contains("piano", ignoreCase = true)
-                            ) "Cello, piano, canto o charla" else "Práctica, música o charla",
+                            rehearsalSubtitle = "Reunión, charla, estudio o práctica",
                             circadianReport = circadianReport,
                             dailyEntries = dailyEntries,
                             personalMap = personalMap,
@@ -622,6 +643,8 @@ fun DiscreetPanelSheet(
                             onReflectSundayLetter = onReflectSundayLetter,
                             onOpenRehearsalDesk = onOpenRehearsalDesk,
                             onOpenClinicalGuide = onOpenClinicalGuide,
+                            onOpenDecompressPause = onOpenDecompressPause,
+                            onOpenEveningClosure = onOpenEveningClosure,
                             onSaveAnchor = onSaveAnchor,
                             onDeleteAnchor = onDeleteAnchor,
                             onStartScreening = onStartScreening,
@@ -653,6 +676,7 @@ fun DiscreetPanelSheet(
                         1 -> RefugeChapterContent(
                             audioState = audioState,
                             noiseBedState = noiseBedState,
+                            audioCacheState = audioCacheState,
                             selectedSoundMode = AdaptiveSoundMode.fromKey(settings.soundModeKey),
                             isDiscoveringAudio = isDiscoveringAudio,
                             likedUrls = remember(settings.likedAudioUrlsJson) {
@@ -668,8 +692,12 @@ fun DiscreetPanelSheet(
                             onSkipNextTrack = onSkipNextTrack,
                             onLikeCurrentTrack = onLikeCurrentTrack,
                             onDislikeCurrentTrack = onDislikeCurrentTrack,
+                            onToggleCacheCurrentTrack = onToggleCacheCurrentTrack,
+                            onClearAudioCache = onClearAudioCache,
                             onToggleNoiseBed = onToggleNoiseBed,
                             onSetNoiseBedVolume = onSetNoiseBedVolume,
+                            autoAtmosphereEnabled = settings.autoAtmosphereEnabled,
+                            onToggleAutoAtmosphere = onToggleAutoAtmosphere,
                             onPickAudio = { audioPicker.launch(arrayOf("audio/*")) },
                             onToggleAudioPlayPause = onToggleAudioPlayPause,
                             onSetAudioVolume = onSetAudioVolume,
@@ -688,6 +716,7 @@ fun DiscreetPanelSheet(
                             settings = settings,
                             ambientLightLux = ambientLightLux,
                             onUpdateBackdrop = onUpdateBackdrop,
+                            onUpdateThemeMode = onUpdateThemeMode,
                             onUpdateAmbientMotion = onUpdateAmbientMotion,
                             onUpdateBatterySaver = onUpdateBatterySaver,
                             onUpdateAmbientLightOptIn = onUpdateAmbientLightOptIn,
@@ -719,7 +748,12 @@ fun DiscreetPanelSheet(
                             onUpdateWeeklyQuestion = onUpdateWeeklyQuestion,
                             onClearWeeklyQuestion = onClearWeeklyQuestion,
                             onRemoveThinkingListItem = onRemoveThinkingListItem,
+                            autoBackupStatus = autoBackupStatus,
                             onUpdateFlagSecure = onUpdateFlagSecure,
+                            onUpdateBiometricEnabled = onUpdateBiometricEnabled,
+                            onUpdateAutoBackupEnabled = onUpdateAutoBackupEnabled,
+                            onRunAutoBackupNow = onRunAutoBackupNow,
+                            onRestoreLatestAutoBackup = onRestoreLatestAutoBackup,
                             onUpdateSupportContact = onUpdateSupportContact,
                             onOpenPinDialog = { showPinDialog = true },
                             onImportProfile = { profileImportLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -741,6 +775,96 @@ fun DiscreetPanelSheet(
         }
     }
 
+    if (asSidePane) {
+        var paneBackProgress by remember { mutableStateOf(0f) }
+        PredictiveBackHandler(enabled = true) { progress ->
+            try {
+                progress.collect { event ->
+                    paneBackProgress = event.progress.coerceIn(0f, 1f)
+                }
+                paneBackProgress = 0f
+                onDismiss()
+            } catch (_: CancellationException) {
+                paneBackProgress = 0f
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(sidePaneWidth)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    translationX = paneBackProgress * 72f
+                    alpha = 1f - paneBackProgress * 0.25f
+                }
+                .testTag("panel_supporting_pane")
+        ) {
+            panelBody()
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(0.8.dp)
+                    .background(MidnightBorder.copy(alpha = 0.55f))
+            )
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MidnightCanvas.copy(alpha = 0.86f),
+            contentColor = CreamText,
+            dragHandle = null
+        ) {
+            panelBody()
+        }
+    }
+
+    if (asSidePane) {
+        var paneBackProgress by remember { mutableStateOf(0f) }
+        PredictiveBackHandler(enabled = true) { progress ->
+            try {
+                progress.collect { event ->
+                    paneBackProgress = event.progress.coerceIn(0f, 1f)
+                }
+                paneBackProgress = 0f
+                onDismiss()
+            } catch (_: CancellationException) {
+                paneBackProgress = 0f
+            }
+        }
+        Box(
+            modifier = Modifier
+                .width(sidePaneWidth)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    translationX = paneBackProgress * 72f
+                    alpha = 1f - paneBackProgress * 0.25f
+                }
+                .testTag("panel_supporting_pane")
+        ) {
+            panelBody()
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(0.8.dp)
+                    .background(MidnightBorder.copy(alpha = 0.55f))
+            )
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MidnightCanvas.copy(alpha = 0.86f),
+            contentColor = CreamText,
+            dragHandle = null
+        ) {
+            panelBody()
+        }
+    }
+
     if (summaryPreview != null) {
         AlertDialog(
             onDismissRequest = { summaryPreview = null },
@@ -754,7 +878,7 @@ fun DiscreetPanelSheet(
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 )
             },
-            confirmButton = { TextButton(onClick = { summaryPreview = null }) { Text("Cerrar", color = SagePrimary) } }
+            confirmButton = { TextButton(onClick = { summaryPreview = null }) { Text(stringResource(R.string.action_close), color = SagePrimary) } }
         )
     }
 
@@ -771,7 +895,7 @@ fun DiscreetPanelSheet(
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 )
             },
-            confirmButton = { TextButton(onClick = { diagnosticsPreview = null }) { Text("Cerrar", color = SagePrimary) } }
+            confirmButton = { TextButton(onClick = { diagnosticsPreview = null }) { Text(stringResource(R.string.action_close), color = SagePrimary) } }
         )
     }
 
@@ -849,7 +973,7 @@ fun DiscreetPanelSheet(
                 TextButton(onClick = {
                     showRestorePassphraseDialog = false
                     pendingRestoreContent = null
-                }) { Text("Cancelar", color = MistText) }
+                }) { Text(stringResource(R.string.action_cancel), color = MistText) }
             }
         )
     }
@@ -875,9 +999,9 @@ fun DiscreetPanelSheet(
                 TextButton(onClick = {
                     showWipeStep1 = false
                     showWipeStep2 = true
-                }) { Text("Continuar", color = WarmCare) }
+                }) { Text(stringResource(R.string.action_continue), color = WarmCare) }
             },
-            dismissButton = { TextButton(onClick = { showWipeStep1 = false }) { Text("Cancelar", color = MistText) } }
+            dismissButton = { TextButton(onClick = { showWipeStep1 = false }) { Text(stringResource(R.string.action_cancel), color = MistText) } }
         )
     }
 
@@ -891,657 +1015,10 @@ fun DiscreetPanelSheet(
                 TextButton(onClick = {
                     showWipeStep2 = false
                     onWipeAllData()
-                }) { Text("Borrar todo", color = WarmCare) }
+                }) { Text(stringResource(R.string.action_wipe_all), color = WarmCare) }
             },
-            dismissButton = { TextButton(onClick = { showWipeStep2 = false }) { Text("Volver", color = MistText) } }
+            dismissButton = { TextButton(onClick = { showWipeStep2 = false }) { Text(stringResource(R.string.action_back), color = MistText) } }
         )
     }
 }
 
-@Composable
-private fun NotebookChapterContent(
-    rehearsalSubtitle: String = "Práctica, música o charla",
-    circadianReport: CircadianReport,
-    dailyEntries: List<DailyEntry>,
-    personalMap: PersonalMapReport?,
-    sundayLetter: SundayLetter?,
-    sundayPolishOverride: String?,
-    isPolishingSunday: Boolean,
-    weeklyQuestion: String = "",
-    groundedAnchors: List<GroundedAnchor>,
-    screenings: List<ScreeningResult>,
-    onPolishSundayLetter: () -> Unit,
-    onReflectSundayLetter: (String) -> Unit,
-    onOpenRehearsalDesk: () -> Unit,
-    onOpenClinicalGuide: () -> Unit,
-    onSaveAnchor: (String) -> Unit,
-    onDeleteAnchor: (String) -> Unit,
-    onStartScreening: (String) -> Unit,
-    onSavePdf: () -> Unit,
-    onSharePdf: () -> Unit,
-    onPreviewSummary: () -> Unit
-) {
-    var anchorDraft by remember { mutableStateOf("") }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        // Editorial weekly letter at the calm opening of the notebook
-        sundayLetter?.let { letter ->
-            SundayLetterSection(
-                letter = letter,
-                polishedOverride = sundayPolishOverride,
-                isPolishing = isPolishingSunday,
-                weeklyQuestion = weeklyQuestion,
-                onPolish = onPolishSundayLetter,
-                onReflectInChat = onReflectSundayLetter
-            )
-        }
-
-        EditorialActionRow(
-            label = "Abrir mesa de ensayo",
-            detail = rehearsalSubtitle,
-            icon = Icons.Rounded.GraphicEq,
-            accent = AmberAccent,
-            modifier = Modifier.testTag("panel_open_rehearsal_btn"),
-            onClick = onOpenRehearsalDesk
-        )
-        EditorialActionRow(
-            label = "Mapa de estados y manejo",
-            detail = "Ansiedad, rumiación, sueño y más",
-            icon = Icons.Rounded.MedicalServices,
-            accent = SagePrimary,
-            showBottomRule = false,
-            modifier = Modifier.testTag("panel_open_clinical_guide_btn"),
-            onClick = onOpenClinicalGuide
-        )
-        // Open monograph hero figures (Lora serif, generous breathing room, zero boxes)
-        val avgLabel = if (circadianReport.avgSleepHours > 0f) {
-            String.format(Locale.US, "%.1f h", circadianReport.avgSleepHours)
-        } else {
-            "—"
-        }
-        val regLabel = circadianReport.regularityScore?.let { "$it" } ?: "—"
-        val sdLabel = circadianReport.wakeStdDevMinutes?.let { "±$it m" } ?: "≥3 d"
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top
-        ) {
-            MonographStat(
-                label = "Sueño medio",
-                value = avgLabel,
-                modifier = Modifier.weight(1f)
-            )
-            Box(
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .width(0.6.dp)
-                    .height(42.dp)
-                    .background(MistText.copy(alpha = 0.16f))
-            )
-            MonographStat(
-                label = "Regularidad",
-                value = regLabel,
-                unit = if (circadianReport.regularityScore != null) "/100" else null,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 14.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .width(0.6.dp)
-                    .height(42.dp)
-                    .background(MistText.copy(alpha = 0.16f))
-            )
-            MonographStat(
-                label = "Despertar",
-                value = sdLabel,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 14.dp)
-            )
-        }
-
-        EditorialRule(alpha = 0.12f)
-
-        // Single calm tabbed chart switcher (cuts vertical scroll wall by ~60% with zero lost features)
-        var selectedChartTab by remember { mutableIntStateOf(0) }
-        val chartTabs = listOf("Actograma", "Partitura", "Atlas")
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                chartTabs.forEachIndexed { idx, label ->
-                    val active = selectedChartTab == idx
-                    Column(
-                        modifier = Modifier
-                            .height(48.dp)
-                            .semantics { selected = active }
-                            .clickable(role = Role.Tab) { selectedChartTab = idx }
-                            .testTag("chart_tab_$idx"),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = if (active) LoraFontFamily else MaterialTheme.typography.labelLarge.fontFamily,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = if (active) CreamText else DimMistText,
-                            maxLines = 1
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(if (active) 20.dp else 0.dp)
-                                .height(1.8.dp)
-                                .clip(CircleShape)
-                                .background(AmberAccent.copy(alpha = 0.85f))
-                        )
-                    }
-                }
-            }
-            AnimatedContent(
-                targetState = selectedChartTab,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                label = "notebook_chart_switch"
-            ) { tab ->
-                when (tab) {
-                    0 -> ActogramChart(report = circadianReport, entries = dailyEntries)
-                    1 -> MonthlyScoreChart(entries = dailyEntries)
-                    else -> EmotionalDensityMap(report = circadianReport)
-                }
-            }
-        }
-
-        circadianReport.intraSubjectNote?.let { note ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(AmberAccent.copy(alpha = 0.65f))
-                )
-                Text(
-                    text = note,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = LoraFontFamily,
-                        fontStyle = FontStyle.Italic,
-                        lineHeight = 19.sp
-                    ),
-                    color = CreamText.copy(alpha = 0.90f),
-                    modifier = Modifier.padding(vertical = 2.dp)
-                )
-            }
-        }
-
-        // Layered Personal Map insights (derived strictly locally)
-        if (personalMap != null && (personalMap.multiDayMomentumNote != null ||
-                personalMap.effectiveReliefs.isNotEmpty() ||
-                personalMap.heaviestWeekday != null ||
-                personalMap.consultationQuestions.isNotEmpty())
-        ) {
-            EditorialRule(alpha = 0.12f)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                EditorialChapterHeader(
-                    title = "Mapa de lo que observamos",
-                    subtitle = "Conexiones tranquilas sacadas solo de tus notas"
-                )
-                personalMap.multiDayMomentumNote?.let { momentum ->
-                    Text(
-                        text = momentum,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = LoraFontFamily,
-                            fontStyle = FontStyle.Italic,
-                            lineHeight = 19.sp
-                        ),
-                        color = CreamText.copy(alpha = 0.88f)
-                    )
-                }
-                if (personalMap.heaviestWeekday != null && personalMap.calmestWeekday != null) {
-                    Text(
-                        text = "Días más calmos cerca de ${personalMap.calmestWeekday}; días con más peso cerca de ${personalMap.heaviestWeekday}.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MistText.copy(alpha = 0.82f)
-                    )
-                }
-                if (personalMap.effectiveReliefs.isNotEmpty()) {
-                    Text(
-                        text = "Lo que sí te dio aire",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = SagePrimary
-                    )
-                    personalMap.effectiveReliefs.forEach { relief ->
-                        Text(
-                            text = "· $relief",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CreamText.copy(alpha = 0.88f)
-                        )
-                    }
-                }
-                if (personalMap.consultationQuestions.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Preguntas listas para tu próxima consulta",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = AmberAccent.copy(alpha = 0.90f)
-                    )
-                    personalMap.consultationQuestions.forEach { q ->
-                        Text(
-                            text = "• $q",
-                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                            color = MistText.copy(alpha = 0.88f)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Explicit-consent Grounded Anchors vault ("Tus palabras en días claros")
-        EditorialRule(alpha = 0.12f)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            EditorialChapterHeader(
-                title = "Tus palabras en días claros",
-                subtitle = "Frases tuyas que eliges guardar; Remanso puede recordarlas con tacto cuando se nuble"
-            )
-            groundedAnchors.forEach { anchor ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "«${anchor.text}»",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = LoraFontFamily,
-                            fontStyle = FontStyle.Italic,
-                            lineHeight = 18.sp
-                        ),
-                        color = CreamText.copy(alpha = 0.90f),
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { onDeleteAnchor(anchor.id) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Quitar frase guardada",
-                            tint = DimMistText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = anchorDraft,
-                    onValueChange = { anchorDraft = it },
-                    placeholder = { Text("Escribe algo que hoy ves claro…", style = MaterialTheme.typography.bodySmall) },
-                    colors = remansoFieldColors(),
-                    maxLines = 2,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    enabled = anchorDraft.isNotBlank(),
-                    onClick = {
-                        onSaveAnchor(anchorDraft)
-                        anchorDraft = ""
-                    },
-                    modifier = Modifier.testTag("panel_add_anchor_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BookmarkAdd,
-                        contentDescription = "Guardar frase de calma",
-                        tint = if (anchorDraft.isNotBlank()) AmberAccent else DimMistText,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-        }
-
-        EditorialRule(alpha = 0.12f)
-
-        // Screenings as quiet hairline rows
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            EditorialChapterHeader(
-                title = "Revisar cómo vengo",
-                subtitle = screenings.firstOrNull()?.let { "Última nota: ${it.type} (${it.score} pts)" }
-                    ?: "Un repaso opcional para tener referencia"
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            EditorialActionRow(
-                label = "Ánimo (PHQ-9)",
-                detail = screenings.firstOrNull { it.type == "PHQ9" }?.let { "${it.score} pts" } ?: "Empezar",
-                icon = Icons.Rounded.Assessment,
-                onClick = { onStartScreening("PHQ9") }
-            )
-            EditorialActionRow(
-                label = "Tensión (GAD-7)",
-                detail = screenings.firstOrNull { it.type == "GAD7" }?.let { "${it.score} pts" } ?: "Empezar",
-                icon = Icons.Rounded.Assessment,
-                showBottomRule = false,
-                onClick = { onStartScreening("GAD7") }
-            )
-        }
-
-        EditorialRule(alpha = 0.12f)
-
-        // Compact consultation summary strip
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            EditorialChapterHeader(
-                title = "Resumen para consulta",
-                subtitle = "Una página clara para llevar cuando tú decidas"
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Button(
-                onClick = onSharePdf,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SageContainer,
-                    contentColor = CreamText
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("panel_share_pdf_btn")
-            ) {
-                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Compartir resumen PDF", maxLines = 1)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                TextButton(
-                    onClick = onSavePdf,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("panel_save_pdf_btn")
-                ) {
-                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = CreamText.copy(alpha = 0.88f), modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Guardar PDF", color = CreamText.copy(alpha = 0.90f), style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(
-                    onClick = onPreviewSummary,
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Icon(Icons.Rounded.Description, contentDescription = null, tint = SagePrimary, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Leer texto", color = SagePrimary, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun RefugeChapterContent(
-    audioState: AudioUiState,
-    noiseBedState: NoiseBedUiState,
-    selectedSoundMode: AdaptiveSoundMode,
-    isDiscoveringAudio: Boolean,
-    likedUrls: Set<String>,
-    aiMusicSuggestions: List<GeminiCompanion.MusicSuggestion>,
-    isLoadingMusicAi: Boolean,
-    quote: PublicDomainQuote,
-    books: List<BookItem>,
-    isLoadingBookAi: Boolean,
-    onSelectSoundMode: (AdaptiveSoundMode) -> Unit,
-    onPlayAdaptiveRadio: () -> Unit,
-    onSkipNextTrack: () -> Unit,
-    onLikeCurrentTrack: () -> Unit,
-    onDislikeCurrentTrack: () -> Unit,
-    onToggleNoiseBed: (NoiseBedType) -> Unit,
-    onSetNoiseBedVolume: (Float) -> Unit,
-    onPickAudio: () -> Unit,
-    onToggleAudioPlayPause: () -> Unit,
-    onSetAudioVolume: (Float) -> Unit,
-    onSetSleepTimer: (Int?) -> Unit,
-    onClearCustomAudio: () -> Unit,
-    onRequestMusicSuggestions: (String) -> Unit,
-    onNextQuote: () -> Unit,
-    onReflectQuote: (PublicDomainQuote) -> Unit,
-    onRequestBookSuggestion: () -> Unit,
-    onAddBook: (String, String, String) -> Unit,
-    onCycleBookStatus: (BookItem) -> Unit,
-    onDeleteBook: (Long) -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
-    ) {
-        AdaptiveAudioStudio(
-            audioState = audioState,
-            noiseBedState = noiseBedState,
-            selectedSoundMode = selectedSoundMode,
-            isDiscoveringAudio = isDiscoveringAudio,
-            likedUrls = likedUrls,
-            aiMusicSuggestions = aiMusicSuggestions,
-            isLoadingMusicAi = isLoadingMusicAi,
-            onSelectSoundMode = onSelectSoundMode,
-            onPlayAdaptiveRadio = onPlayAdaptiveRadio,
-            onSkipNextTrack = onSkipNextTrack,
-            onLikeCurrentTrack = onLikeCurrentTrack,
-            onDislikeCurrentTrack = onDislikeCurrentTrack,
-            onToggleNoiseBed = onToggleNoiseBed,
-            onSetNoiseBedVolume = onSetNoiseBedVolume,
-            onPickAudio = onPickAudio,
-            onToggleAudioPlayPause = onToggleAudioPlayPause,
-            onSetAudioVolume = onSetAudioVolume,
-            onSetSleepTimer = onSetSleepTimer,
-            onClearCustomAudio = onClearCustomAudio,
-            onRequestMusicSuggestions = onRequestMusicSuggestions
-        )
-
-        EditorialRule(alpha = 0.13f)
-
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EditorialChapterHeader(
-                title = "Lecturas y citas libres",
-                subtitle = "Dominio público y tu estante personal"
-            )
-            LibrarySectionCard(
-                quote = quote,
-                books = books,
-                isLoadingBookAi = isLoadingBookAi,
-                onNextQuote = onNextQuote,
-                onReflectQuote = onReflectQuote,
-                onRequestBookSuggestion = onRequestBookSuggestion,
-                onAddBook = onAddBook,
-                onCycleBookStatus = onCycleBookStatus,
-                onDeleteBook = onDeleteBook
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun SettingsChapterContent(
-    settings: RemansoSettings,
-    ambientLightLux: Float = -1f,
-    onUpdateBackdrop: (BackdropStyle) -> Unit,
-    onUpdateAmbientMotion: (Boolean) -> Unit,
-    onUpdateBatterySaver: (Boolean) -> Unit,
-    onUpdateAmbientLightOptIn: (Boolean) -> Unit = {},
-    onToggleMorningLight: (Boolean) -> Unit,
-    onToggleSleepDim: (Boolean) -> Unit,
-    onUpdateUserName: (String) -> Unit = {},
-    onUpdateCompanionPace: (com.example.data.CompanionPace) -> Unit = {},
-    onUpdateReplyLength: (com.example.data.ReplyLength) -> Unit = {},
-    onUpdatePreferredDomains: (String) -> Unit = {},
-    onUpdateAutoSpeakReplies: (Boolean) -> Unit = {},
-    onStartNewConversation: () -> Unit = {},
-    onUpdateShareSummary: (Boolean) -> Unit,
-    onUpdateShareSensitive: (Boolean) -> Unit,
-    onUpdateMemory: (String, String) -> Unit,
-    thinkingMap: LivingThinkingMap = LivingThinkingMap(),
-    onToggleAutoUpdateThinkingMap: (Boolean) -> Unit = {},
-    onUpdateHypothesisStatus: (String, HypothesisStatus) -> Unit = { _, _ -> },
-    onEditHypothesis: (String, String, String) -> Unit = { _, _, _ -> },
-    onDeleteHypothesis: (String) -> Unit = {},
-    onAddHypothesis: (String) -> Unit = {},
-    onAddTension: (String, String) -> Unit = { _, _ -> },
-    onDeleteTension: (String) -> Unit = {},
-    onUpdateWeeklyQuestion: (String) -> Unit = {},
-    onClearWeeklyQuestion: () -> Unit = {},
-    onRemoveThinkingListItem: (String, String) -> Unit = { _, _ -> },
-    onUpdateFlagSecure: (Boolean) -> Unit,
-    onUpdateSupportContact: (String, String, String) -> Unit,
-    onOpenPinDialog: () -> Unit,
-    onImportProfile: () -> Unit = {},
-    onExportProfile: () -> Unit = {},
-    onExportJson: () -> Unit,
-    onExportEncrypted: () -> Unit,
-    onRestoreBackup: () -> Unit,
-    onShowDiagnostics: () -> Unit,
-    onRequestWipe: () -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(24.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            EditorialChapterHeader(
-                title = "Atmósfera y luz",
-                subtitle = "El fondo acompaña la hora real de tu teléfono sin deslumbrarte"
-            )
-            EnvironmentAndAnchorsContent(
-                settings = settings,
-                ambientLightLux = ambientLightLux,
-                onUpdateBackdrop = onUpdateBackdrop,
-                onUpdateAmbientMotion = onUpdateAmbientMotion,
-                onUpdateBatterySaver = onUpdateBatterySaver,
-                onUpdateAmbientLightOptIn = onUpdateAmbientLightOptIn,
-                onToggleMorningLight = onToggleMorningLight,
-                onToggleSleepDim = onToggleSleepDim
-            )
-        }
-
-        EditorialRule(alpha = 0.13f)
-
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EditorialChapterHeader(
-                title = "Lo que Remanso recuerda",
-                subtitle = "Puedes editarlo o mantener tus notas más íntimas solo en este teléfono"
-            )
-            MemoryEditorContent(
-                settings = settings,
-                onUpdateUserName = onUpdateUserName,
-                onUpdateCompanionPace = onUpdateCompanionPace,
-                onUpdateReplyLength = onUpdateReplyLength,
-                onUpdatePreferredDomains = onUpdatePreferredDomains,
-                onUpdateAutoSpeakReplies = onUpdateAutoSpeakReplies,
-                onStartNewConversation = onStartNewConversation,
-                onUpdateShareSummary = onUpdateShareSummary,
-                onUpdateShareSensitive = onUpdateShareSensitive,
-                onSaveMemory = onUpdateMemory
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            LivingThinkingMapSection(
-                map = thinkingMap,
-                autoUpdateEnabled = settings.autoUpdateThinkingMap,
-                onToggleAutoUpdate = onToggleAutoUpdateThinkingMap,
-                onUpdateHypothesisStatus = onUpdateHypothesisStatus,
-                onEditHypothesis = onEditHypothesis,
-                onDeleteHypothesis = onDeleteHypothesis,
-                onAddHypothesis = onAddHypothesis,
-                onAddTension = onAddTension,
-                onDeleteTension = onDeleteTension,
-                onUpdateWeeklyQuestion = onUpdateWeeklyQuestion,
-                onClearWeeklyQuestion = onClearWeeklyQuestion,
-                onRemoveListItem = onRemoveThinkingListItem
-            )
-        }
-
-        EditorialRule(alpha = 0.13f)
-
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EditorialChapterHeader(
-                title = "Privacidad y copias",
-                subtitle = "Llave local, resguardo con clave y contacto de confianza"
-            )
-            PrivacyAndSupportContent(
-                settings = settings,
-                onUpdateFlagSecure = onUpdateFlagSecure,
-                onSaveContact = onUpdateSupportContact,
-                onOpenPinDialog = onOpenPinDialog,
-                onImportProfile = onImportProfile,
-                onExportProfile = onExportProfile,
-                onExportJson = onExportJson,
-                onExportEncrypted = onExportEncrypted,
-                onRestoreBackup = onRestoreBackup,
-                onShowDiagnostics = onShowDiagnostics,
-                onRequestWipe = onRequestWipe
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun MonographStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    unit: String? = null
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = DimMistText,
-            maxLines = 1
-        )
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = LoraFontFamily,
-                    fontSize = 24.sp
-                ),
-                color = CreamText,
-                maxLines = 1
-            )
-            if (unit != null) {
-                Text(
-                    text = unit,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DimMistText,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 4.dp)
-                )
-            }
-        }
-    }
-}
-
-private fun resolveDisplayName(context: Context, uri: Uri): String {
-    return try {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        } ?: "Audio propio"
-    } catch (_: Exception) {
-        "Audio propio"
-    }
-}

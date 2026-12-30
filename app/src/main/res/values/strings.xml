@@ -15,4 +15,41 @@
     <string name="notif_sleep_body">Si puedes, baja el brillo o suelta pantallas un rato para cuidar tu descanso.</string>
     <string name="notif_checkin_title">Luz natural</string>
     <string name="notif_checkin_body">Si ya despertaste, unos minutos cerca de la ventana ayudan a ordenar el ritmo del día.</string>
+    <string name="notif_playback_channel_name">Reproducción en curso</string>
+    <string name="notif_playback_channel_desc">Controles discretos en pantalla de bloqueo y notificación para tu música o fondo suave.</string>
+
+    <!-- App Shortcuts -->
+    <string name="shortcut_speak_short">Hablar</string>
+    <string name="shortcut_speak_long">Abrir Remanso y dictar</string>
+    <string name="shortcut_calm_short">Suspiro</string>
+    <string name="shortcut_calm_long">Respiración guiada inmediata</string>
+    <string name="shortcut_refuge_short">Refugio</string>
+    <string name="shortcut_refuge_long">Música y lluvia suave</string>
+
+    <!-- Sanctuary & Navigation -->
+    <string name="rail_chat">Inicio</string>
+    <string name="rail_sigh">Suspiro</string>
+    <string name="rail_search">Buscar en tu historia</string>
+    <string name="rail_lock">Cerrar con llave</string>
+    <string name="cd_penumbra_mode">Modo penumbra</string>
+    <string name="penumbra_title">Sin prisa</string>
+    <string name="penumbra_hint">Descansa cuando quieras · toca para volver</string>
+    <string name="strip_choosing_track">Eligiendo pieza…</string>
+    <string name="strip_offline_fallback">Gymnopédie No. 1 (sin red)</string>
+
+    <!-- Discreet Panel -->
+    <string name="panel_title">Panel discreto</string>
+    <string name="panel_subtitle">Tu archivo tranquilo, apartado del inicio</string>
+    <string name="panel_tab_notebook">Cuaderno</string>
+    <string name="panel_tab_refuge">Refugio</string>
+    <string name="panel_tab_settings">Ajustes</string>
+    <string name="cd_lock_now">Cerrar con llave</string>
+    <string name="cd_search_history">Buscar en tu historia</string>
+    <string name="cd_close_panel">Cerrar panel</string>
+    <string name="action_close">Cerrar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_back">Volver</string>
+    <string name="action_continue">Continuar</string>
+    <string name="action_restore">Restaurar</string>
+    <string name="action_wipe_all">Borrar todo</string>
 </resources>

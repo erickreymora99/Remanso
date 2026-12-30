@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.UploadFile
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -56,10 +58,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AutoBackupStatus
 import com.example.data.BackdropStyle
 import com.example.data.CompanionPace
 import com.example.data.RemansoSettings
 import com.example.data.ReplyLength
+import com.example.data.ThemeMode
+import com.example.security.BiometricHelper
 import com.example.domain.MemoryChapters
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CreamText
@@ -447,6 +452,7 @@ private fun ChapterFieldRow(
 fun EnvironmentAndAnchorsContent(
     settings: RemansoSettings,
     ambientLightLux: Float = -1f,
+    onUpdateThemeMode: (ThemeMode) -> Unit = {},
     onUpdateBackdrop: (BackdropStyle) -> Unit,
     onUpdateAmbientMotion: (Boolean) -> Unit,
     onUpdateBatterySaver: (Boolean) -> Unit,
@@ -457,6 +463,50 @@ fun EnvironmentAndAnchorsContent(
     val currentHour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val resolvedNow = RemansoTokens.resolveBackdropForHour(settings.backdrop, currentHour)
     val phaseLabel = RemansoTokens.circadianPhaseLabel(currentHour)
+
+    // Sleek editorial appearance selector (Night / Warm daylight paper / Auto by hour)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Apariencia",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+            color = CreamText.copy(alpha = 0.92f)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            ThemeMode.entries.forEach { mode ->
+                val active = settings.themeMode == mode
+                Column(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .semantics { selected = active }
+                        .clickable(role = Role.Tab) { onUpdateThemeMode(mode) }
+                        .testTag("theme_mode_${mode.key}"),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.Start
+                ) {
+                    Text(
+                        text = mode.label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = if (active) LoraFontFamily else MaterialTheme.typography.labelMedium.fontFamily,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = if (active) CreamText else DimMistText,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(if (active) 22.dp else 0.dp)
+                            .height(1.8.dp)
+                            .clip(CircleShape)
+                            .background(AmberAccent.copy(alpha = 0.90f))
+                    )
+                }
+            }
+        }
+    }
 
     Text(
         text = if (settings.batterySaver) {
@@ -611,14 +661,14 @@ fun EnvironmentAndAnchorsContent(
         onCheckedChange = onToggleSleepDim
     )
     val lightSub = when {
-        !settings.ambientLightOptIn -> "Apagado por defecto. Solo lee en este teléfono si tú lo enciendes"
-        ambientLightLux < 0f -> "Activo · esperando lectura suave del sensor"
-        ambientLightLux < 15f -> "Luz ahora: tenue (noche o cuarto oscuro)"
-        ambientLightLux < 120f -> "Luz ahora: interior suave"
-        else -> "Luz ahora: natural / clara"
+        !settings.ambientLightOptIn -> "Apagado por defecto. Si lo enciendes, el tema Automático baja a oscuro en cuartos tenues"
+        ambientLightLux < 0f -> "Activo · esperando lectura del sensor"
+        ambientLightLux < 15f -> "Cuarto tenue · manteniendo modo noche"
+        ambientLightLux < 120f -> "Interior suave · siguiendo la hora"
+        else -> "Luz natural o clara · siguiendo la hora"
     }
     SwitchRow(
-        label = "Usar sensor de luz ambiente (solo local)",
+        label = "Ajustar tema con luz ambiente",
         sub = lightSub,
         checked = settings.ambientLightOptIn,
         onCheckedChange = onUpdateAmbientLightOptIn
@@ -663,7 +713,12 @@ private fun BackdropSwatch(style: BackdropStyle) {
 @Composable
 fun PrivacyAndSupportContent(
     settings: RemansoSettings,
+    autoBackupStatus: AutoBackupStatus = AutoBackupStatus(),
     onUpdateFlagSecure: (Boolean) -> Unit,
+    onUpdateBiometricEnabled: (Boolean) -> Unit = {},
+    onUpdateAutoBackupEnabled: (Boolean) -> Unit = {},
+    onRunAutoBackupNow: () -> Unit = {},
+    onRestoreLatestAutoBackup: () -> Unit = {},
     onSaveContact: (String, String, String) -> Unit,
     onOpenPinDialog: () -> Unit,
     onImportProfile: () -> Unit = {},
@@ -674,6 +729,9 @@ fun PrivacyAndSupportContent(
     onShowDiagnostics: () -> Unit,
     onRequestWipe: () -> Unit
 ) {
+    val context = LocalContext.current
+    val biometricAvailable = remember(context) { BiometricHelper.canAuthenticateBiometric(context) }
+    var confirmAutoRestore by remember { mutableStateOf(false) }
     var name by remember(settings.trustedContactName) { mutableStateOf(settings.trustedContactName) }
     var phone by remember(settings.trustedContactPhone) { mutableStateOf(settings.trustedContactPhone) }
     var emergency by remember(settings.emergencyNumber) { mutableStateOf(settings.emergencyNumber) }
@@ -729,50 +787,82 @@ fun PrivacyAndSupportContent(
             icon = Icons.Rounded.Lock,
             onClick = onOpenPinDialog
         )
-        EditorialActionRow(
-            label = "Cargar perfil guardado",
-            detail = settings.profileLoadedLabel.ifBlank { "Archivo .json" },
-            icon = Icons.Rounded.UploadFile,
-            accent = AmberAccent,
-            modifier = Modifier.testTag("panel_import_profile_btn"),
-            onClick = onImportProfile
+        if (settings.isPinEnabled && biometricAvailable) {
+            SwitchRow(
+                label = "Abrir con huella o rostro",
+                sub = "Desbloqueo rápido junto a tu PIN de 4 dígitos",
+                checked = settings.biometricEnabled,
+                onCheckedChange = onUpdateBiometricEnabled,
+                modifier = Modifier.testTag("toggle_biometric_unlock")
+            )
+        }
+        SwitchRow(
+            label = "Copia automática cifrada",
+            sub = "En este teléfono · ${autoBackupStatus.formattedDate()}",
+            checked = settings.autoBackupEnabled,
+            onCheckedChange = onUpdateAutoBackupEnabled,
+            modifier = Modifier.testTag("toggle_auto_backup")
         )
         EditorialActionRow(
-            label = "Exportar mi perfil",
-            detail = "Archivo .json",
-            icon = Icons.Rounded.Download,
+            label = "Respaldar ahora",
+            detail = if (autoBackupStatus.hasBackup) "${autoBackupStatus.snapshotCount} guardadas" else "Crear",
+            icon = Icons.Rounded.Restore,
             accent = SagePrimary,
-            modifier = Modifier.testTag("panel_export_profile_btn"),
-            onClick = onExportProfile
+            modifier = Modifier.testTag("auto_backup_now_btn"),
+            onClick = onRunAutoBackupNow
         )
+        if (autoBackupStatus.hasBackup) {
+            EditorialActionRow(
+                label = "Restaurar última copia automática",
+                detail = autoBackupStatus.formattedDate(),
+                icon = Icons.Rounded.History,
+                accent = AmberAccent,
+                modifier = Modifier.testTag("auto_backup_restore_btn"),
+                onClick = { confirmAutoRestore = true }
+            )
+        }
+        if (confirmAutoRestore) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmAutoRestore = false },
+                containerColor = MidnightSurfaceHigh,
+                title = { Text("¿Restaurar última copia?", color = CreamText) },
+                text = {
+                    Text(
+                        "Se recuperará tu historia guardada el ${autoBackupStatus.formattedDate()}.",
+                        color = MistText
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmAutoRestore = false
+                            onRestoreLatestAutoBackup()
+                        }
+                    ) {
+                        Text("Restaurar", color = SagePrimary)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmAutoRestore = false }) {
+                        Text("Cancelar", color = DimMistText)
+                    }
+                }
+            )
+        }
         EditorialActionRow(
-            label = "Guardar copia protegida",
+            label = "Exportar copia protegida",
             detail = "Con contraseña",
             icon = Icons.Rounded.Key,
             accent = AmberAccent,
             onClick = onExportEncrypted
         )
         EditorialActionRow(
-            label = "Recuperar una copia",
-            detail = "Desde archivo",
+            label = "Recuperar desde archivo",
+            detail = "Copia guardada",
             icon = Icons.Rounded.Restore,
             accent = SagePrimary,
             modifier = Modifier.testTag("panel_restore_backup_btn"),
             onClick = onRestoreBackup
-        )
-        EditorialActionRow(
-            label = "Guardar copia en texto",
-            detail = "Legible",
-            icon = Icons.Rounded.Code,
-            accent = MistText,
-            onClick = onExportJson
-        )
-        EditorialActionRow(
-            label = "Ver estado interno",
-            detail = "Sin notas ni mensajes",
-            icon = Icons.Rounded.Shield,
-            accent = MistText,
-            onClick = onShowDiagnostics
         )
         Spacer(modifier = Modifier.height(6.dp))
         EditorialActionRow(
@@ -790,10 +880,11 @@ private fun SwitchRow(
     label: String,
     sub: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

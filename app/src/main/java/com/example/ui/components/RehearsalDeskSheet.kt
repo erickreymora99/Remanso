@@ -77,8 +77,8 @@ import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SagePrimary
 
 /**
- * Interactive rehearsal desk tailored for Eric's craft (cello, piano, singing, conducting)
- * and difficult everyday conversations — zero pressure, zero stopwatch guilt.
+ * Interactive step-by-step preparation sheet for everyday moments
+ * (focus tasks, presentations, group meetings, difficult conversations) — zero pressure.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -156,7 +156,7 @@ fun RehearsalDeskSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Mesa de ensayo",
+                        text = "Preparar un momento",
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontFamily = LoraFontFamily,
                             fontSize = 25.sp
@@ -170,7 +170,7 @@ fun RehearsalDeskSheet(
                     )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.testTag("rehearsal_close_btn")) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar mesa de ensayo", tint = MistText, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar", tint = MistText, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -231,7 +231,7 @@ fun RehearsalDeskSheet(
                 OutlinedTextField(
                     value = focusText,
                     onValueChange = { focusText = it },
-                    label = { Text("¿Qué fragmento o frase quieres mirar?") },
+                    label = { Text("¿Qué situación o pendiente quieres mirar?") },
                     placeholder = { Text(selectedLens.defaultPromptHint, style = MaterialTheme.typography.bodySmall) },
                     singleLine = true,
                     colors = remansoFieldColors(),
@@ -305,7 +305,7 @@ fun RehearsalDeskSheet(
                             .background(AmberAccent.copy(alpha = breathGlow))
                     )
                     Text(
-                        text = "Marca tu propio pulso al inhalar y exhalar — sin metrónomo rígido hoy.",
+                        text = "Respira a tu ritmo un instante — no tienes que resolverlo todo hoy.",
                         style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
                         color = MistText.copy(alpha = 0.80f)
                     )
@@ -419,7 +419,7 @@ fun RehearsalDeskSheet(
                     Button(
                         onClick = {
                             val cleanFocus = focusText.trim().ifEmpty { selectedLens.label }
-                            onBringToChat("Estoy en la mesa de ensayo (${selectedLens.label}) trabajando «$cleanFocus» por $durationMinutes min. ¿Me acompañas a mirarlo con calma?")
+                            onBringToChat("Estoy preparando un momento (${selectedLens.label}) sobre «$cleanFocus» por $durationMinutes min. ¿Me acompañas a mirarlo con calma?")
                         },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SageContainer, contentColor = CreamText),

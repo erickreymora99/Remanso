@@ -21,6 +21,17 @@ enum class BackdropStyle(val key: String, val label: String) {
     SOLIDO("solido", "Solo oscuro")
 }
 
+enum class ThemeMode(val key: String, val label: String) {
+    AUTO("auto", "Auto · hora"),
+    DARK("dark", "Noche"),
+    LIGHT("light", "Día cálido");
+
+    companion object {
+        fun fromKey(raw: String?): ThemeMode =
+            entries.firstOrNull { it.key == raw } ?: DARK
+    }
+}
+
 data class GroundedAnchor(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
@@ -53,6 +64,7 @@ enum class ReplyLength(val key: String, val label: String, val subtitle: String)
 data class RemansoSettings(
     val userName: String = "",
     val backdrop: BackdropStyle = BackdropStyle.AUTO,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val ambientMotionEnabled: Boolean = true,
     val batterySaver: Boolean = false,
     val flagSecureEnabled: Boolean = false,
@@ -76,6 +88,7 @@ data class RemansoSettings(
     val customAudioUri: String = "",
     val customAudioTitle: String = "",
     val soundModeKey: String = "auto",
+    val autoAtmosphereEnabled: Boolean = true,
     val likedAudioUrlsJson: String = "[]",
     val dislikedAudioUrlsJson: String = "[]",
     val soundVolume: Float = 0.65f,
@@ -95,6 +108,8 @@ data class RemansoSettings(
     val pinSalt: String = "",
     val pinFailedAttempts: Int = 0,
     val pinLockoutUntilMs: Long = 0L,
+    val biometricEnabled: Boolean = true,
+    val autoBackupEnabled: Boolean = true,
     val onboardingSeeded: Boolean = false,
     val lastWidgetGoal: String = "Un gesto pequeño basta por hoy.",
     val lastWidgetCue: String = "Sin prisa",
@@ -160,6 +175,7 @@ class PreferencesStore(context: Context) {
         return RemansoSettings(
             userName = prefs.getString(KEY_USER_NAME, "") ?: "",
             backdrop = backdrop,
+            themeMode = ThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, ThemeMode.DARK.key)),
             ambientMotionEnabled = prefs.getBoolean(KEY_AMBIENT_MOTION, true),
             batterySaver = prefs.getBoolean(KEY_BATTERY_SAVER, false),
             flagSecureEnabled = prefs.getBoolean(KEY_FLAG_SECURE, false),
@@ -183,6 +199,7 @@ class PreferencesStore(context: Context) {
             customAudioUri = prefs.getString(KEY_CUSTOM_AUDIO_URI, "") ?: "",
             customAudioTitle = prefs.getString(KEY_CUSTOM_AUDIO_TITLE, "") ?: "",
             soundModeKey = prefs.getString(KEY_SOUND_MODE, "auto") ?: "auto",
+            autoAtmosphereEnabled = prefs.getBoolean(KEY_AUTO_ATMOSPHERE, true),
             likedAudioUrlsJson = prefs.getString(KEY_LIKED_AUDIO_URLS, "[]") ?: "[]",
             dislikedAudioUrlsJson = prefs.getString(KEY_DISLIKED_AUDIO_URLS, "[]") ?: "[]",
             soundVolume = prefs.getFloat(KEY_SOUND_VOLUME, 0.65f),
@@ -202,6 +219,8 @@ class PreferencesStore(context: Context) {
             pinSalt = prefs.getString(KEY_PIN_SALT, "") ?: "",
             pinFailedAttempts = prefs.getInt(KEY_PIN_FAILED, 0),
             pinLockoutUntilMs = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL, 0L),
+            biometricEnabled = prefs.getBoolean(KEY_BIOMETRIC_ENABLED, true),
+            autoBackupEnabled = prefs.getBoolean(KEY_AUTO_BACKUP_ENABLED, true),
             onboardingSeeded = prefs.getBoolean(KEY_SEEDED, false),
             lastWidgetGoal = prefs.getString(KEY_W_GOAL, "Un gesto pequeño basta por hoy.")
                 ?: "Un gesto pequeño basta por hoy.",
@@ -218,6 +237,7 @@ class PreferencesStore(context: Context) {
         prefs.edit().apply {
             putString(KEY_USER_NAME, next.userName)
             putString(KEY_BACKDROP, next.backdrop.key)
+            putString(KEY_THEME_MODE, next.themeMode.key)
             putBoolean(KEY_AMBIENT_MOTION, next.ambientMotionEnabled)
             putBoolean(KEY_BATTERY_SAVER, next.batterySaver)
             putBoolean(KEY_FLAG_SECURE, next.flagSecureEnabled)
@@ -246,6 +266,7 @@ class PreferencesStore(context: Context) {
             putString(KEY_CUSTOM_AUDIO_URI, next.customAudioUri)
             putString(KEY_CUSTOM_AUDIO_TITLE, next.customAudioTitle)
             putString(KEY_SOUND_MODE, next.soundModeKey)
+            putBoolean(KEY_AUTO_ATMOSPHERE, next.autoAtmosphereEnabled)
             putString(KEY_LIKED_AUDIO_URLS, next.likedAudioUrlsJson)
             putString(KEY_DISLIKED_AUDIO_URLS, next.dislikedAudioUrlsJson)
             putFloat(KEY_SOUND_VOLUME, next.soundVolume)
@@ -271,6 +292,8 @@ class PreferencesStore(context: Context) {
             putString(KEY_PIN_SALT, next.pinSalt)
             putInt(KEY_PIN_FAILED, next.pinFailedAttempts)
             putLong(KEY_PIN_LOCKOUT_UNTIL, next.pinLockoutUntilMs)
+            putBoolean(KEY_BIOMETRIC_ENABLED, next.biometricEnabled)
+            putBoolean(KEY_AUTO_BACKUP_ENABLED, next.autoBackupEnabled)
             putBoolean(KEY_SEEDED, next.onboardingSeeded)
             putString(KEY_W_GOAL, next.lastWidgetGoal)
             putString(KEY_W_CUE, next.lastWidgetCue)
@@ -360,6 +383,7 @@ class PreferencesStore(context: Context) {
         const val PREFS_NAME = "remanso_private_prefs"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_BACKDROP = "backdrop"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_AMBIENT_MOTION = "ambient_motion_enabled"
         private const val KEY_BATTERY_SAVER = "battery_saver"
         private const val KEY_FLAG_SECURE = "flag_secure_v2"
@@ -383,6 +407,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_CUSTOM_AUDIO_URI = "custom_audio_uri"
         private const val KEY_CUSTOM_AUDIO_TITLE = "custom_audio_title"
         private const val KEY_SOUND_MODE = "sound_mode_key"
+        private const val KEY_AUTO_ATMOSPHERE = "auto_atmosphere_enabled"
         private const val KEY_LIKED_AUDIO_URLS = "liked_audio_urls_json"
         private const val KEY_DISLIKED_AUDIO_URLS = "disliked_audio_urls_json"
         private const val KEY_SOUND_VOLUME = "sound_volume"
@@ -403,6 +428,8 @@ class PreferencesStore(context: Context) {
         private const val KEY_PIN_FAILED = "pin_failed"
         private const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until"
         private const val KEY_PIN_LOCKOUT_ELAPSED = "pin_lockout_elapsed"
+        private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
+        private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val KEY_SEEDED = "seeded"
         const val KEY_W_GOAL = "widget_goal"
         const val KEY_W_CUE = "widget_cue"

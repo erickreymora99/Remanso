@@ -382,7 +382,7 @@ fun ActogramChart(
                         if (night.sleepHours > 0f) add("${String.format(esLocale, "%.1f", night.sleepHours)} h")
                         night.wakeMinutes?.let { add("despertó ${formatClock(it)}") }
                         if (night.sunlightDone) add("luz natural")
-                        selectedEntry?.melatoninNote?.takeIf { it.isNotBlank() }?.let { add("melatonina: $it") }
+                        selectedEntry?.melatoninNote?.takeIf { it.isNotBlank() }?.let { add("nota nocturna: $it") }
                         selectedEntry?.whatHelped?.takeIf { it.isNotBlank() }?.let { add("ayudó: $it") }
                         selectedEntry?.trigger?.takeIf { it.isNotBlank() }?.let { add("peso: $it") }
                     }
@@ -631,7 +631,7 @@ private fun InlineNoteRule(text: String) {
 }
 
 /**
- * "Partitura del mes": a delicate 5-line chamber-music staff turning Eric's month into music.
+ * "Ritmo del mes": a delicate 5-line visual score turning the month into a gentle melody.
  * - Vertical pitch = MoodQuadrant (high bright staff lines = Energía / Sereno, lower = Inquieto / Pesado)
  * - Note oval width = sleep hours
  * - Warm amber halo = morning sunlight anchor
@@ -669,7 +669,7 @@ fun MonthlyScoreChart(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Partitura del mes",
+                    text = "Ritmo del mes",
                     style = MaterialTheme.typography.titleLarge.copy(fontFamily = LoraFontFamily),
                     color = CreamText
                 )
@@ -704,7 +704,7 @@ fun MonthlyScoreChart(
                     .fillMaxWidth()
                     .height(staffHeight)
                     .semantics {
-                        contentDescription = "Partitura del mes con ${monthEntries.size} días registrados"
+                        contentDescription = "Ritmo del mes con ${monthEntries.size} días registrados"
                     }
                     .pointerInput(monthEntries) {
                         detectTapGestures { pos ->

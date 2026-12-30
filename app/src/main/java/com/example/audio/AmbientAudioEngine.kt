@@ -35,6 +35,7 @@ data class AudioUiState(
     val isMuted: Boolean = false,
     val isAdaptiveStream: Boolean = false,
     val isOfflineFallback: Boolean = false,
+    val isCachedPlayback: Boolean = false,
     val activeModeKey: String = AdaptiveSoundMode.AUTO.key,
     val effectiveModeLabel: String = "",
     val pieceReason: String = "",
@@ -71,6 +72,7 @@ class AmbientAudioEngine(private val context: Context) {
     private var resumeAfterTransientLoss = false
     private var playWhenReady = false
     private var externalDucked = false
+    private var sleepFadeScale = 1f
     private var currentOnStreamFailed: (() -> Unit)? = null
     private var currentOnTrackCompleted: (() -> Unit)? = null
     private var currentPlaybackUri: String = ""
@@ -115,9 +117,35 @@ class AmbientAudioEngine(private val context: Context) {
         applyEffectiveVolume(ducked = ducked)
     }
 
+    fun setSleepFadeScale(scale: Float) {
+        sleepFadeScale = scale.coerceIn(0f, 1f)
+        applyEffectiveVolume()
+    }
+
+    fun updateSleepTimerDisplay(minutes: Int?, remainingSeconds: Int) {
+        _state.value = _state.value.copy(
+            sleepTimerMinutes = minutes,
+            remainingSeconds = remainingSeconds.coerceAtLeast(0)
+        )
+    }
+
+    fun pauseIfPlaying() {
+        if (_state.value.isPlaying) {
+            fadeOutAndPause()
+        } else if (_state.value.isBuffering) {
+            playWhenReady = false
+            prepareWatchdogJob?.cancel()
+            releasePlayer()
+            abandonAudioFocus()
+            unregisterNoisyReceiver()
+            _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+        }
+    }
+
     private fun effectiveVolume(ducked: Boolean = externalDucked): Float {
         if (_state.value.isMuted) return 0f
-        return if (ducked) _state.value.volume * 0.22f else _state.value.volume
+        val base = if (ducked) _state.value.volume * 0.22f else _state.value.volume
+        return base * sleepFadeScale
     }
 
     private fun applyEffectiveVolume(ducked: Boolean = externalDucked) {
@@ -169,22 +197,24 @@ class AmbientAudioEngine(private val context: Context) {
         effectiveMode: AdaptiveSoundMode,
         resolvedPlaybackUrl: String = track.url,
         isOfflineFallback: Boolean = false,
+        isCachedPlayback: Boolean = false,
         onStreamFailed: (() -> Unit)? = null,
         onTrackCompleted: (() -> Unit)? = null
     ) {
-        currentOnStreamFailed = if (track.isLocal) null else onStreamFailed
+        currentOnStreamFailed = if (track.isLocal || isCachedPlayback) null else onStreamFailed
         currentOnTrackCompleted = if (track.isLocal) null else onTrackCompleted
         currentPlaybackUri = resolvedPlaybackUrl
         _state.value = _state.value.copy(
             customUri = track.url,
             customTitle = track.title,
-            sourceLabel = track.sourceLabel,
+            sourceLabel = if (isCachedPlayback) "En caché · Sin red" else track.sourceLabel,
             isAdaptiveStream = !track.isLocal,
             isOfflineFallback = isOfflineFallback,
+            isCachedPlayback = isCachedPlayback,
             activeModeKey = selectedMode.key,
             effectiveModeLabel = effectiveMode.label,
             pieceReason = track.whyNow,
-            isBuffering = !track.isLocal,
+            isBuffering = !track.isLocal && !isCachedPlayback,
             lastError = null
         )
         startPlayback(resolvedPlaybackUrl)
@@ -218,6 +248,7 @@ class AmbientAudioEngine(private val context: Context) {
     fun setSleepTimer(minutes: Int?) {
         timerJob?.cancel()
         if (minutes == null || minutes <= 0) {
+            setSleepFadeScale(1f)
             _state.value = _state.value.copy(sleepTimerMinutes = null, remainingSeconds = 0)
             return
         }
@@ -227,9 +258,11 @@ class AmbientAudioEngine(private val context: Context) {
             while (secs > 0) {
                 delay(1000L)
                 secs--
+                setSleepFadeScale(SleepTimerHelper.fadeMultiplier(secs))
                 _state.value = _state.value.copy(remainingSeconds = secs)
             }
             fadeOutAndPause()
+            setSleepFadeScale(1f)
             _state.value = _state.value.copy(sleepTimerMinutes = null, remainingSeconds = 0)
         }
     }
@@ -322,6 +355,10 @@ class AmbientAudioEngine(private val context: Context) {
                             "Accept" to "*/*"
                         )
                         setDataSource(appContext, Uri.parse(uriString), headers)
+                        isLooping = false
+                    }
+                    uriString.startsWith("file://", ignoreCase = true) -> {
+                        setDataSource(appContext, Uri.parse(uriString))
                         isLooping = false
                     }
                     else -> {
@@ -472,13 +509,14 @@ class AmbientAudioEngine(private val context: Context) {
         fadeJob?.cancel()
         timerJob?.cancel()
         prepareWatchdogJob?.cancel()
+        sleepFadeScale = 1f
         currentOnStreamFailed = null
         currentOnTrackCompleted = null
         currentPlaybackUri = ""
         unregisterNoisyReceiver()
         abandonAudioFocus()
         releasePlayer()
-        _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+        _state.value = _state.value.copy(isPlaying = false, isBuffering = false, isCachedPlayback = false)
     }
 
     private fun releasePlayer(resetWantPlay: Boolean = true) {

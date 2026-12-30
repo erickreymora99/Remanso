@@ -141,6 +141,28 @@ class RemansoRepository(
         syncWidgetNow()
     }
 
+    suspend fun saveEveningClosure(
+        weighed: String,
+        helped: String,
+        tomorrowStep: String
+    ) {
+        val key = todayKey()
+        val current = dao.getEntryByDate(key) ?: DailyEntry(dateKey = key)
+        val cleanWeighed = weighed.trim()
+        val cleanHelped = helped.trim()
+        val cleanTomorrow = tomorrowStep.trim()
+        dao.upsertEntry(
+            current.copy(
+                trigger = if (cleanWeighed.isNotBlank()) cleanWeighed else current.trigger,
+                whatHelped = if (cleanHelped.isNotBlank()) cleanHelped else current.whatHelped,
+                didToday = if (cleanTomorrow.isNotBlank()) cleanTomorrow else current.didToday,
+                dominoAction = current.dominoAction || cleanTomorrow.isNotBlank() || cleanHelped.isNotBlank(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        syncWidgetNow()
+    }
+
     suspend fun insertMessage(message: ChatMessage): Long = dao.insertMessage(message)
 
     suspend fun updateMessage(

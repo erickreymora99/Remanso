@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.CancellationException
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -146,11 +148,26 @@ fun RemansoOnboardingScreen(
         }
     }
 
-    BackHandler(enabled = step > 0) { step = 0 }
+    var backProgress by remember { mutableStateOf(0f) }
+    PredictiveBackHandler(enabled = step > 0) { progress ->
+        try {
+            progress.collect { event ->
+                backProgress = event.progress.coerceIn(0f, 1f)
+            }
+            step = 0
+            backProgress = 0f
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                translationX = backProgress * 28f
+                alpha = 1f - backProgress * 0.14f
+            }
             .background(
                 Brush.verticalGradient(
                     colors = listOf(

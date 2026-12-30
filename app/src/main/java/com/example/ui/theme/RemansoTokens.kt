@@ -5,6 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.ThemeMode
 
 /**
  * 3-tier executable design tokens for Remanso:
@@ -118,13 +119,38 @@ object RemansoTokens {
     }
 
     /**
-     * Gentle candlelit typography temperature: shifts cream ink slightly warmer after 21:00
-     * so tired eyes read comfortably like moving a book from daylight to lamplight.
+     * Resolves whether the app should render the warm daylight paper theme.
+     * Battery saver (OLED black) always stays dark to conserve screen power.
+     * When [ambientLightLux] is enabled and reports a dim room (< 15 lx), AUTO stays dark.
      */
-    fun circadianInkColor(hourOfDay: Int): Color = when (hourOfDay) {
-        in 22..23, in 0..4 -> Color(0xFFEDE2D1)
-        21, 5 -> Color(0xFFEFE8DD)
-        else -> CreamText
+    fun resolveIsLightTheme(
+        themeMode: ThemeMode,
+        hourOfDay: Int,
+        batterySaver: Boolean,
+        ambientLightLux: Float = -1f
+    ): Boolean {
+        if (batterySaver) return false
+        return when (themeMode) {
+            ThemeMode.DARK -> false
+            ThemeMode.LIGHT -> true
+            ThemeMode.AUTO -> {
+                if (ambientLightLux in 0f..14.99f) false
+                else hourOfDay in 7..18
+            }
+        }
+    }
+
+    /**
+     * Gentle candlelit typography temperature: shifts cream ink slightly warmer after 21:00
+     * in dark mode, or keeps deep warm espresso ink in daylight paper mode.
+     */
+    fun circadianInkColor(hourOfDay: Int, isLight: Boolean = RemansoPaletteState.isLight): Color {
+        if (isLight) return WarmPaperPalette.creamText
+        return when (hourOfDay) {
+            in 22..23, in 0..4 -> Color(0xFFEDE2D1)
+            21, 5 -> Color(0xFFEFE8DD)
+            else -> NightPalette.creamText
+        }
     }
 
     fun circadianLineHeightSp(hourOfDay: Int): Float = when (hourOfDay) {
