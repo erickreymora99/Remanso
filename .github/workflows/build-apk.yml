@@ -1,9 +1,12 @@
-name: Compilar APK Remanso
+name: Compilar y Publicar APK Remanso
 
 on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -22,14 +25,22 @@ jobs:
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Crear archivo .env y local.properties con API Key
+        run: |
+          echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" > .env
+          echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" >> local.properties
+
       - name: Dar permisos a gradlew
         run: chmod +x gradlew
 
       - name: Compilar APK Debug
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: ./gradlew assembleDebug
 
-      - name: Subir APK generado
-        uses: actions/upload-artifact@v4
+      - name: Publicar APK en Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: Remanso-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          tag_name: v1.0.${{ github.run_number }}
+          name: Remanso v1.0.${{ github.run_number }}
+          files: app/build/outputs/apk/debug/*.apk
