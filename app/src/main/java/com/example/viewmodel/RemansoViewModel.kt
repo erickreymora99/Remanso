@@ -111,6 +111,7 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
 
     private var adaptiveTrackSeed = 0
     private val cachedOnlineStations = mutableMapOf<AdaptiveSoundMode, List<AdaptiveTrack>>()
+    private val failedRadioUrls = mutableSetOf<String>()
     private val _isDiscoveringAudio = MutableStateFlow(false)
     val isDiscoveringAudio: StateFlow<Boolean> = _isDiscoveringAudio.asStateFlow()
 
@@ -259,7 +260,7 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
             val s = prefs.settings.value
             audio.setVolume(s.soundVolume)
             if (s.soundMuted) audio.toggleMute()
-            if (s.hasCustomAudio) {
+            if (s.hasCustomAudio && s.customAudioUri != AmbientAudioEngine.BUILTIN_GYMNOPEDIE_KEY) {
                 audio.configureCustomTrack(s.customAudioUri, s.customAudioTitle)
             }
             if (s.hasDecryptWarning) {
@@ -1163,17 +1164,22 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
         _statusBanner.value = "Reproduciendo «$cleanTitle»."
     }
 
-    fun useBuiltInGymnopedie() {
-        val key = AmbientAudioEngine.BUILTIN_GYMNOPEDIE_KEY
-        val title = AmbientAudioEngine.BUILTIN_GYMNOPEDIE_TITLE
-        prefs.update { it.copy(customAudioUri = key, customAudioTitle = title, soundMuted = false) }
+    private fun latestUserConversationText(): String =
+        messages.value.lastOrNull { it.role == "user" }?.text.orEmpty()
+
+    private fun playOfflineGymnopedie(reason: String) {
         val selected = AdaptiveSoundMode.fromKey(settings.value.soundModeKey)
         audio.playAdaptiveTrack(
             track = AdaptiveMusicCatalog.builtInGymnopedie,
             selectedMode = selected,
-            effectiveMode = currentEffectiveSoundMode(selected)
+            effectiveMode = currentEffectiveSoundMode(selected),
+            isOfflineFallback = true
         )
-        _statusBanner.value = "Reproduciendo «$title»."
+        _statusBanner.value = reason
+    }
+
+    fun useBuiltInGymnopedie() {
+        playOfflineGymnopedie("Sin conexión: suena Gymnopédie No. 1 como respaldo local.")
     }
 
     private fun currentEffectiveSoundMode(selected: AdaptiveSoundMode): AdaptiveSoundMode {
@@ -1196,62 +1202,96 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
         val effective = currentEffectiveSoundMode(mode)
         audio.setModeMetadata(mode, effective)
         if (audioState.value.isPlaying || audioState.value.isBuffering || audioState.value.isAdaptiveStream) {
-            playAdaptiveRadioNow(forceSkip = true)
+            playAdaptiveRadioNow(forceSkip = true, isUserRetry = true)
         } else {
             _statusBanner.value = "Clima sonoro: ${mode.label}."
         }
     }
 
-    fun playAdaptiveRadioNow(forceSkip: Boolean = false, attemptsLeft: Int = 2) {
+    private fun warmOnlineStationsInBackground(effectiveMode: AdaptiveSoundMode) {
+        if (cachedOnlineStations.containsKey(effectiveMode) || _isDiscoveringAudio.value) return
+        viewModelScope.launch {
+            _isDiscoveringAudio.value = true
+            try {
+                val live = AdaptiveMusicCatalog.discoverAdditionalPieces(effectiveMode, limit = 6)
+                if (live.isNotEmpty()) cachedOnlineStations[effectiveMode] = live
+            } finally {
+                _isDiscoveringAudio.value = false
+            }
+        }
+    }
+
+    fun playAdaptiveRadioNow(
+        forceSkip: Boolean = false,
+        attemptsLeft: Int = 4,
+        isUserRetry: Boolean = false
+    ) {
         val selectedMode = AdaptiveSoundMode.fromKey(settings.value.soundModeKey)
         val effectiveMode = currentEffectiveSoundMode(selectedMode)
         val liked = PreferencesStore.decodeStringSet(settings.value.likedAudioUrlsJson)
         val disliked = PreferencesStore.decodeStringSet(settings.value.dislikedAudioUrlsJson)
         val currentUrl = if (forceSkip) audioState.value.customUri else ""
 
+        if (isUserRetry) {
+            failedRadioUrls.clear()
+        }
+
         if (!companion.isOnline()) {
-            useBuiltInGymnopedie()
-            _statusBanner.value = "Sin internet: puse Gymnopédie No. 1 local."
+            playOfflineGymnopedie("Sin internet: suena Gymnopédie No. 1 como respaldo local.")
             return
         }
 
-        viewModelScope.launch {
-            _isDiscoveringAudio.value = true
-            val discovered = cachedOnlineStations[effectiveMode] ?: run {
-                val live = AdaptiveMusicCatalog.discoverOnlineStations(effectiveMode, limit = 8)
-                if (live.isNotEmpty()) cachedOnlineStations[effectiveMode] = live
-                live
-            }
-            _isDiscoveringAudio.value = false
+        val onlinePool = (AdaptiveMusicCatalog.curatedPieces + cachedOnlineStations[effectiveMode].orEmpty())
+            .filterNot { it.isLocal }
+        warmOnlineStationsInBackground(effectiveMode)
 
-            val pool = AdaptiveMusicCatalog.curatedStreams + discovered + AdaptiveMusicCatalog.builtInGymnopedie
-            val chosen = AdaptiveMusicCatalog.selectNextTrack(
-                mode = effectiveMode,
-                pool = pool,
-                currentUrl = currentUrl,
-                likedUrls = liked,
-                dislikedUrls = disliked,
-                randomSeed = adaptiveTrackSeed++
-            )
+        val chosen = AdaptiveMusicCatalog.selectBestPieceForMoment(
+            mode = effectiveMode,
+            conversationText = latestUserConversationText(),
+            pool = onlinePool,
+            currentUrl = currentUrl,
+            likedUrls = liked,
+            dislikedUrls = disliked,
+            excludedUrls = failedRadioUrls,
+            randomSeed = adaptiveTrackSeed++
+        )
+
+        if (chosen == null) {
+            playOfflineGymnopedie("Las piezas en línea no respondieron en esta red; suena Gymnopédie No. 1 como respaldo local.")
+            return
+        }
+
+        _statusBanner.value = "Preparando «${chosen.title}» (${effectiveMode.label})…"
+        viewModelScope.launch {
+            val resolvedUrl = AdaptiveMusicCatalog.resolveDirectStreamUrl(chosen.url)
+            if (resolvedUrl.isNullOrBlank()) {
+                failedRadioUrls.add(chosen.url)
+                if (attemptsLeft > 0) {
+                    playAdaptiveRadioNow(forceSkip = true, attemptsLeft = attemptsLeft - 1, isUserRetry = false)
+                } else {
+                    playOfflineGymnopedie("Las piezas en línea no respondieron en esta red; suena Gymnopédie No. 1 como respaldo local.")
+                }
+                return@launch
+            }
             prefs.update { it.copy(customAudioUri = chosen.url, customAudioTitle = chosen.title, soundMuted = false) }
             audio.playAdaptiveTrack(
                 track = chosen,
                 selectedMode = selectedMode,
                 effectiveMode = effectiveMode,
+                resolvedPlaybackUrl = resolvedUrl,
+                isOfflineFallback = false,
                 onStreamFailed = {
+                    failedRadioUrls.add(chosen.url)
                     if (attemptsLeft > 0) {
-                        playAdaptiveRadioNow(forceSkip = true, attemptsLeft = attemptsLeft - 1)
+                        playAdaptiveRadioNow(forceSkip = true, attemptsLeft = attemptsLeft - 1, isUserRetry = false)
                     } else {
-                        useBuiltInGymnopedie()
-                        _statusBanner.value = "Las radios tardaron en responder; pasé a Gymnopédie No. 1."
+                        playOfflineGymnopedie("Las piezas en línea no respondieron en esta red; suena Gymnopédie No. 1 como respaldo local.")
                     }
+                },
+                onTrackCompleted = {
+                    playAdaptiveRadioNow(forceSkip = true, attemptsLeft = 3, isUserRetry = false)
                 }
             )
-            _statusBanner.value = if (chosen.isLocal) {
-                "Reproduciendo «${chosen.title}»."
-            } else {
-                "Conectando «${chosen.title}» (${effectiveMode.label})…"
-            }
         }
     }
 
@@ -1347,12 +1387,8 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
         return when (val result = ProfilePortableCodec.importProfileJson(rawJson, settings.value)) {
             is ProfileImportResult.Success -> {
                 prefs.update { result.updatedSettings }
-                if (result.updatedSettings.customAudioUri == AmbientAudioEngine.BUILTIN_GYMNOPEDIE_KEY) {
-                    audio.configureCustomTrack(
-                        AmbientAudioEngine.BUILTIN_GYMNOPEDIE_KEY,
-                        AmbientAudioEngine.BUILTIN_GYMNOPEDIE_TITLE
-                    )
-                }
+                // Keep smart online radio as primary even when importing legacy profiles;
+                // Gymnopédie activates automatically whenever offline.
                 viewModelScope.launch {
                     val all = messages.value
                     if (all.size == 1 && all.first().role == "model" && result.updatedSettings.userName.isNotBlank()) {
@@ -1384,9 +1420,9 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleAudioPlayPause() {
-        if (!audioState.value.hasTrack) {
-            // If user taps Play with nothing chosen, smoothly play bundled Gymnopédie No. 1 piano loop
-            useBuiltInGymnopedie()
+        val current = audioState.value
+        if (!current.hasTrack || (current.isOfflineFallback && !current.isPlaying && companion.isOnline())) {
+            playAdaptiveRadioNow(forceSkip = false, isUserRetry = true)
             return
         }
         audio.togglePlayPause()
@@ -1530,6 +1566,7 @@ class RemansoViewModel(application: Application) : AndroidViewModel(application)
             _showClinicalGuide.value = false
             noiseBed.stop()
             cachedOnlineStations.clear()
+            failedRadioUrls.clear()
             _statusBanner.value = "Todos tus datos locales fueron borrados."
         }
     }

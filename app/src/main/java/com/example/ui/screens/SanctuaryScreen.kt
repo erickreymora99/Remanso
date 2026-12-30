@@ -322,8 +322,8 @@ fun SanctuaryScreen(
                             modifier = Modifier.testTag("top_audio_btn")
                         ) {
                             ResonanceWaveGlyph(
-                                color = if (audioState.isPlaying) AmberAccent else MistText.copy(alpha = 0.85f),
-                                isActive = audioState.isPlaying,
+                                color = if (audioState.isPlaying || audioState.isBuffering) AmberAccent else MistText.copy(alpha = 0.85f),
+                                isActive = audioState.isPlaying || audioState.isBuffering,
                                 animateMotion = motionEnabled
                             )
                         }
@@ -369,7 +369,8 @@ fun SanctuaryScreen(
             ) {
                 val stripLabel = buildList {
                     when {
-                        audioState.isBuffering -> add("Conectando radio…")
+                        audioState.isBuffering -> add("Eligiendo pieza…")
+                        audioState.isPlaying && audioState.isOfflineFallback -> add("Gymnopédie No. 1 (sin red)")
                         audioState.isPlaying && audioState.customTitle.isNotBlank() -> add(audioState.customTitle)
                     }
                     if (noiseBedState.isActive) add(noiseBedState.type.label)
@@ -412,7 +413,7 @@ fun SanctuaryScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "Siguiente estación",
+                            contentDescription = "Siguiente pieza",
                             tint = MistText.copy(alpha = 0.82f),
                             modifier = Modifier.size(18.dp)
                         )

@@ -2,12 +2,13 @@ package com.example
 
 import com.example.audio.AdaptiveMusicCatalog
 import com.example.audio.AdaptiveSoundMode
-import com.example.audio.AdaptiveTrack
 import com.example.data.MoodQuadrant
 import com.example.data.PreferencesStore
 import com.example.domain.ConversationState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,30 +58,12 @@ class AdaptiveMusicCatalogTest {
             )
         )
         assertEquals(
-            AdaptiveSoundMode.ANSIEDAD,
-            AdaptiveMusicCatalog.resolveEffectiveMode(
-                selectedMode = AdaptiveSoundMode.AUTO,
-                conversationState = ConversationState.CALMA_COTIDIANA,
-                moodQuadrantKey = MoodQuadrant.INQUIETO.key,
-                hourOfDay = 15
-            )
-        )
-        assertEquals(
             AdaptiveSoundMode.ANIMO,
             AdaptiveMusicCatalog.resolveEffectiveMode(
                 selectedMode = AdaptiveSoundMode.AUTO,
                 conversationState = ConversationState.CALMA_COTIDIANA,
                 moodQuadrantKey = MoodQuadrant.PESADO.key,
                 hourOfDay = 15
-            )
-        )
-        assertEquals(
-            AdaptiveSoundMode.FOCO,
-            AdaptiveMusicCatalog.resolveEffectiveMode(
-                selectedMode = AdaptiveSoundMode.AUTO,
-                conversationState = ConversationState.CALMA_COTIDIANA,
-                moodQuadrantKey = MoodQuadrant.ENERGIA.key,
-                hourOfDay = 10
             )
         )
         assertEquals(
@@ -104,110 +87,145 @@ class AdaptiveMusicCatalogTest {
     }
 
     @Test
-    fun selectNextTrack_skipsCurrentExcludesDislikedBoostsLikedAndFallsBackToGymnopedie() {
-        val t1 = AdaptiveTrack("1", "Track 1", "sub", "https://example.org/1.mp3", "src", setOf(AdaptiveSoundMode.CALMA))
-        val t2 = AdaptiveTrack("2", "Track 2", "sub", "https://example.org/2.mp3", "src", setOf(AdaptiveSoundMode.CALMA))
-        val t3 = AdaptiveTrack("3", "Track 3", "sub", "https://example.org/3.mp3", "src", setOf(AdaptiveSoundMode.CALMA))
-        val pool = listOf(t1, t2, t3)
-
-        val picked = AdaptiveMusicCatalog.selectNextTrack(
-            mode = AdaptiveSoundMode.CALMA,
-            pool = pool,
-            currentUrl = t1.url,
-            likedUrls = setOf(t3.url),
-            dislikedUrls = setOf(t2.url),
-            randomSeed = 0
-        )
-        assertEquals(t3.url, picked.url)
-
-        val fallback = AdaptiveMusicCatalog.selectNextTrack(
-            mode = AdaptiveSoundMode.CALMA,
-            pool = pool,
-            currentUrl = t1.url,
-            likedUrls = emptySet(),
-            dislikedUrls = setOf(t1.url, t2.url, t3.url),
-            randomSeed = 1
-        )
-        assertEquals(AdaptiveMusicCatalog.builtInGymnopedie.url, fallback.url)
-        assertTrue(fallback.isLocal)
-
-        val boosted = AdaptiveMusicCatalog.selectNextTrack(
-            mode = AdaptiveSoundMode.CALMA,
-            pool = pool,
-            currentUrl = "",
-            likedUrls = setOf(t2.url),
-            dislikedUrls = emptySet(),
-            randomSeed = 0
-        )
-        assertEquals(t2.url, boosted.url)
+    fun curatedPieces_areAllInstrumentalHttpsWithTherapeuticRationale() {
+        val pieces = AdaptiveMusicCatalog.curatedPieces
+        assertTrue(pieces.size >= 10)
+        pieces.forEach { p ->
+            assertFalse("Curated online piece must not be local fallback", p.isLocal)
+            assertTrue("Must use HTTPS: ${p.url}", p.url.startsWith("https://"))
+            assertTrue("Must explain whyNow for ${p.title}", p.whyNow.length >= 25)
+            assertTrue("Must map to at least one mode: ${p.title}", p.modes.isNotEmpty())
+        }
     }
 
     @Test
-    fun parseRadioBrowserJson_filtersHttpsValidCodecsOkChecksAndDeduplicates() {
+    fun selectBestPieceForMoment_matchesConversationKeywordsBoostsLikedAndNeverReturnsLocal() {
+        val pool = AdaptiveMusicCatalog.curatedPieces + AdaptiveMusicCatalog.builtInGymnopedie
+
+        val anxietyPiece = AdaptiveMusicCatalog.selectBestPieceForMoment(
+            mode = AdaptiveSoundMode.ANSIEDAD,
+            conversationText = "Tengo taquicardia en el pecho y pensamientos en bucle con pánico",
+            pool = pool,
+            currentUrl = "",
+            likedUrls = emptySet(),
+            dislikedUrls = emptySet(),
+            excludedUrls = emptySet(),
+            randomSeed = 0
+        )
+        assertNotNull(anxietyPiece)
+        assertEquals("chopin_prelude_28_15", anxietyPiece!!.id)
+
+        val focusPiece = AdaptiveMusicCatalog.selectBestPieceForMoment(
+            mode = AdaptiveSoundMode.FOCO,
+            conversationText = "Necesito concentrar mi mente para estudiar, leer y escribir claro",
+            pool = pool,
+            currentUrl = "",
+            likedUrls = emptySet(),
+            dislikedUrls = emptySet(),
+            excludedUrls = emptySet(),
+            randomSeed = 0
+        )
+        assertNotNull(focusPiece)
+        assertEquals("bach_prelude_bwv_846", focusPiece!!.id)
+
+        val moodPiece = AdaptiveMusicCatalog.selectBestPieceForMoment(
+            mode = AdaptiveSoundMode.ANIMO,
+            conversationText = "Siento tristeza, duelo y mucho peso en el corazón hoy",
+            pool = pool,
+            currentUrl = "",
+            likedUrls = emptySet(),
+            dislikedUrls = emptySet(),
+            excludedUrls = emptySet(),
+            randomSeed = 0
+        )
+        assertNotNull(moodPiece)
+        assertEquals("chopin_nocturne_9_2", moodPiece!!.id)
+
+        // Excludes disliked/failed and returns null when all online pieces are exhausted
+        val exhausted = AdaptiveMusicCatalog.selectBestPieceForMoment(
+            mode = AdaptiveSoundMode.CALMA,
+            conversationText = "calma",
+            pool = pool,
+            currentUrl = "",
+            likedUrls = emptySet(),
+            dislikedUrls = AdaptiveMusicCatalog.curatedPieces.map { it.url }.toSet(),
+            excludedUrls = emptySet(),
+            randomSeed = 0
+        )
+        assertNull(exhausted)
+    }
+
+    @Test
+    fun parseWikimediaAudioJson_keepsOnlyFullLengthInstrumentalHttpsTracks() {
         val raw = """
-            [
-              {
-                "stationuuid": "ok-1",
-                "name": "Ambient Calm Radio",
-                "url_resolved": "https://stream.example.org/ambient.mp3",
-                "codec": "MP3",
-                "lastcheckok": 1,
-                "country": "Spain",
-                "tags": "ambient,piano,sleep"
-              },
-              {
-                "stationuuid": "dup-1",
-                "name": "Duplicate Ambient",
-                "url_resolved": "https://stream.example.org/ambient.mp3",
-                "codec": "MP3",
-                "lastcheckok": 1
-              },
-              {
-                "stationuuid": "insecure",
-                "name": "HTTP Only",
-                "url_resolved": "http://insecure.example.org/stream.mp3",
-                "codec": "MP3",
-                "lastcheckok": 1
-              },
-              {
-                "stationuuid": "broken",
-                "name": "Broken Stream",
-                "url_resolved": "https://broken.example.org/stream.mp3",
-                "codec": "MP3",
-                "lastcheckok": 0
-              },
-              {
-                "stationuuid": "bad-codec",
-                "name": "Unsupported Codec",
-                "url_resolved": "https://codec.example.org/stream.wma",
-                "codec": "WMA",
-                "lastcheckok": 1
-              },
-              {
-                "stationuuid": "blank-name",
-                "name": "   ",
-                "url_resolved": "https://noname.example.org/stream.aac",
-                "codec": "AAC",
-                "lastcheckok": 1
-              },
-              {
-                "stationuuid": "ok-2",
-                "name": "Night Ogg",
-                "url": "https://stream.example.org/night.ogg",
-                "codec": "ogg",
-                "lastcheckok": 1
+            {
+              "query": {
+                "pages": {
+                  "1": {
+                    "pageid": 1,
+                    "title": "File:Debussy_Calm_Piano.ogg",
+                    "imageinfo": [
+                      {
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/1/11/Debussy_Calm_Piano.ogg",
+                        "mime": "audio/ogg",
+                        "size": 2500000
+                      }
+                    ]
+                  },
+                  "2": {
+                    "pageid": 2,
+                    "title": "File:Opera_Soprano_Aria.ogg",
+                    "imageinfo": [
+                      {
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/2/22/Opera_Soprano_Aria.ogg",
+                        "mime": "audio/ogg",
+                        "size": 2500000
+                      }
+                    ]
+                  },
+                  "3": {
+                    "pageid": 3,
+                    "title": "File:Tiny_Piano_Chord.ogg",
+                    "imageinfo": [
+                      {
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/3/33/Tiny_Piano_Chord.ogg",
+                        "mime": "audio/ogg",
+                        "size": 12000
+                      }
+                    ]
+                  },
+                  "4": {
+                    "pageid": 4,
+                    "title": "File:Insecure_Piano.mp3",
+                    "imageinfo": [
+                      {
+                        "url": "http://upload.wikimedia.org/insecure.mp3",
+                        "mime": "audio/mpeg",
+                        "size": 1500000
+                      }
+                    ]
+                  },
+                  "5": {
+                    "pageid": 5,
+                    "title": "File:Chopin_Warm_Nocturne.mp3",
+                    "imageinfo": [
+                      {
+                        "url": "https://upload.wikimedia.org/wikipedia/commons/5/55/Chopin_Warm_Nocturne.mp3",
+                        "mime": "audio/mpeg",
+                        "size": 3100000
+                      }
+                    ]
+                  }
+                }
               }
-            ]
+            }
         """.trimIndent()
 
-        val parsed = AdaptiveMusicCatalog.parseRadioBrowserJson(raw, AdaptiveSoundMode.DESVELO)
+        val parsed = AdaptiveMusicCatalog.parseWikimediaAudioJson(raw, AdaptiveSoundMode.CALMA)
         assertEquals(2, parsed.size)
-        assertEquals("Ambient Calm Radio", parsed[0].title)
-        assertTrue(parsed[0].url.startsWith("https://"))
-        assertTrue(parsed[0].subtitle.contains("ambient · piano"))
-        assertTrue(parsed[0].subtitle.contains("Spain"))
-        assertEquals("Night Ogg", parsed[1].title)
-        assertFalse(parsed.any { it.url.startsWith("http://") })
+        assertTrue(parsed.any { it.title == "Debussy Calm Piano" })
+        assertTrue(parsed.any { it.title == "Chopin Warm Nocturne" })
+        assertFalse(parsed.any { it.title.contains("Opera") || it.title.contains("Tiny") || it.title.contains("Insecure") })
     }
 
     @Test

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,8 +80,9 @@ import com.example.ui.theme.WarmCare
 
 /**
  * Unified, clutter-free audio studio combining:
- * - Adaptive legal internet streams (Radio Browser API + curated HTTPS stations) matched to chat state
- * - Offline bundled Gymnopédie No. 1 piano & user local files
+ * - Smart adaptive legal internet streams (curated HTTPS stations + background Radio Browser API)
+ * - Automatic offline-only fallback to bundled Gymnopédie No. 1 when there is no internet or streams fail
+ * - User local audio files
  * - Real-time offline regulating noise layers (rain & brown noise)
  * - Local feedback loop ("Me calma" / "Siguiente" / "Evitar")
  * - Collapsible YouTube Music commercial-song finder
@@ -102,7 +104,6 @@ fun AdaptiveAudioStudio(
     onToggleNoiseBed: (NoiseBedType) -> Unit,
     onSetNoiseBedVolume: (Float) -> Unit,
     onPickAudio: () -> Unit,
-    onUseBuiltInGymnopedie: () -> Unit,
     onToggleAudioPlayPause: () -> Unit,
     onSetAudioVolume: (Float) -> Unit,
     onSetSleepTimer: (Int?) -> Unit,
@@ -160,9 +161,8 @@ fun AdaptiveAudioStudio(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = when {
-                            isDiscoveringAudio -> "Buscando estación…"
                             audioState.hasTrack -> audioState.customTitle
-                            else -> "Música según tu momento"
+                            else -> "Pieza ideal para este momento"
                         },
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontFamily = LoraFontFamily,
@@ -173,7 +173,10 @@ fun AdaptiveAudioStudio(
                         overflow = TextOverflow.Ellipsis
                     )
                     val subtitleText = when {
-                        audioState.isBuffering -> "Conectando radio libre…"
+                        audioState.isBuffering -> "Preparando pieza instrumental…"
+                        isDiscoveringAudio && !audioState.isPlaying -> "Buscando más piezas…"
+                        audioState.isOfflineFallback && audioState.isPlaying ->
+                            "Respaldo local sin red · ${(audioState.volume * 100).toInt()}%"
                         audioState.hasTrack && audioState.isPlaying ->
                             listOf(
                                 audioState.sourceLabel.ifBlank { "En curso" },
@@ -181,7 +184,7 @@ fun AdaptiveAudioStudio(
                             ).joinToString(" · ")
                         audioState.hasTrack ->
                             audioState.sourceLabel.ifBlank { "En pausa" } + " · en pausa"
-                        else -> "Radio libre, piano local o audio propio"
+                        else -> "Piano y cuerdas sin anuncios ni locución"
                     }
                     Text(
                         text = subtitleText,
@@ -198,11 +201,27 @@ fun AdaptiveAudioStudio(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Siguiente estación",
+                        contentDescription = "Siguiente pieza",
                         tint = if (audioState.hasTrack) CreamText.copy(alpha = 0.88f) else MistText.copy(alpha = 0.7f),
                         modifier = Modifier.size(22.dp)
                     )
                 }
+            }
+
+            if (audioState.pieceReason.isNotBlank()) {
+                Text(
+                    text = if (audioState.isOfflineFallback) {
+                        "Respaldo automático: ${audioState.pieceReason}"
+                    } else {
+                        "Por qué ahora: ${audioState.pieceReason}"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = LoraFontFamily,
+                        fontStyle = FontStyle.Italic,
+                        lineHeight = 16.sp
+                    ),
+                    color = DimMistText
+                )
             }
 
             if (audioState.hasTrack) {
@@ -212,21 +231,31 @@ fun AdaptiveAudioStudio(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FeedbackTextPill(
-                        label = if (isLiked) "Te calma" else "Me calma",
-                        icon = Icons.Rounded.FavoriteBorder,
-                        highlighted = isLiked,
-                        modifier = Modifier.testTag("studio_like_btn"),
-                        onClick = onLikeCurrentTrack
-                    )
-                    if (!isGymnopedie) {
+                    if (audioState.isOfflineFallback) {
                         FeedbackTextPill(
-                            label = "Evitar",
-                            icon = Icons.Rounded.Block,
-                            highlighted = false,
-                            modifier = Modifier.testTag("studio_dislike_btn"),
-                            onClick = onDislikeCurrentTrack
+                            label = "Reintentar en línea",
+                            icon = Icons.Rounded.Refresh,
+                            highlighted = true,
+                            modifier = Modifier.testTag("studio_retry_radio_btn"),
+                            onClick = onPlayAdaptiveRadio
                         )
+                    } else {
+                        FeedbackTextPill(
+                            label = if (isLiked) "Te calma" else "Me calma",
+                            icon = Icons.Rounded.FavoriteBorder,
+                            highlighted = isLiked,
+                            modifier = Modifier.testTag("studio_like_btn"),
+                            onClick = onLikeCurrentTrack
+                        )
+                        if (!isGymnopedie) {
+                            FeedbackTextPill(
+                                label = "Evitar",
+                                icon = Icons.Rounded.Block,
+                                highlighted = false,
+                                modifier = Modifier.testTag("studio_dislike_btn"),
+                                onClick = onDislikeCurrentTrack
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     TextButton(
@@ -398,23 +427,19 @@ fun AdaptiveAudioStudio(
             }
         }
 
-        // Compact source switcher row (replaces stacked redundant cards)
+        // Compact source switcher row (exact instrumental selection + user local file; Gymnopédie is offline fallback)
         Column(modifier = Modifier.fillMaxWidth()) {
             EditorialActionRow(
-                label = "Radio libre según el momento",
-                detail = if (audioState.isAdaptiveStream && audioState.isPlaying) "En vivo" else "HTTPS",
-                icon = Icons.Rounded.Radio,
+                label = "Elegir pieza para este momento",
+                detail = when {
+                    audioState.isAdaptiveStream && audioState.isPlaying -> "En curso"
+                    audioState.isOfflineFallback -> "Reintentar"
+                    else -> "Instrumental"
+                },
+                icon = Icons.Rounded.GraphicEq,
                 accent = SagePrimary,
                 modifier = Modifier.testTag("panel_adaptive_radio_btn"),
                 onClick = onPlayAdaptiveRadio
-            )
-            EditorialActionRow(
-                label = "Gymnopédie No. 1 · Erik Satie",
-                detail = if (isGymnopedie && audioState.isPlaying) "Sonando" else "Local",
-                icon = Icons.Rounded.GraphicEq,
-                accent = AmberAccent,
-                modifier = Modifier.testTag("panel_builtin_gymnopedie_btn"),
-                onClick = onUseBuiltInGymnopedie
             )
             EditorialActionRow(
                 label = "Archivo de mi teléfono",
@@ -441,12 +466,12 @@ fun AdaptiveAudioStudio(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Buscar canciones en YouTube Music",
+                        text = "Canciones exactas en YouTube Music",
                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = LoraFontFamily),
                         color = CreamText
                     )
                     Text(
-                        text = "Para música comercial o un estilo puntual",
+                        text = "Recomendaciones comerciales según tu momento",
                         style = MaterialTheme.typography.labelSmall,
                         color = DimMistText
                     )

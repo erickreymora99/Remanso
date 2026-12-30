@@ -34,8 +34,10 @@ data class AudioUiState(
     val isBuffering: Boolean = false,
     val isMuted: Boolean = false,
     val isAdaptiveStream: Boolean = false,
+    val isOfflineFallback: Boolean = false,
     val activeModeKey: String = AdaptiveSoundMode.AUTO.key,
     val effectiveModeLabel: String = "",
+    val pieceReason: String = "",
     val volume: Float = 0.65f,
     val sleepTimerMinutes: Int? = null,
     val remainingSeconds: Int = 0,
@@ -70,6 +72,8 @@ class AmbientAudioEngine(private val context: Context) {
     private var playWhenReady = false
     private var externalDucked = false
     private var currentOnStreamFailed: (() -> Unit)? = null
+    private var currentOnTrackCompleted: (() -> Unit)? = null
+    private var currentPlaybackUri: String = ""
 
     private val _state = MutableStateFlow(AudioUiState())
     val state: StateFlow<AudioUiState> = _state.asStateFlow()
@@ -132,6 +136,8 @@ class AmbientAudioEngine(private val context: Context) {
                 customTitle = "",
                 sourceLabel = "",
                 isAdaptiveStream = false,
+                isOfflineFallback = false,
+                pieceReason = "",
                 isBuffering = false,
                 lastError = null
             )
@@ -140,8 +146,10 @@ class AmbientAudioEngine(private val context: Context) {
             _state.value = _state.value.copy(
                 customUri = cleanUri,
                 customTitle = cleanTitle.ifEmpty { "Audio propio" },
-                sourceLabel = if (cleanUri == BUILTIN_GYMNOPEDIE_KEY) "Piano incluido" else if (isRemote) "Radio libre" else "Archivo propio",
+                sourceLabel = if (cleanUri == BUILTIN_GYMNOPEDIE_KEY) "Respaldo local · Sin red" else if (isRemote) "Pieza instrumental" else "Archivo propio",
                 isAdaptiveStream = isRemote,
+                isOfflineFallback = cleanUri == BUILTIN_GYMNOPEDIE_KEY,
+                pieceReason = "",
                 lastError = null
             )
         }
@@ -149,6 +157,8 @@ class AmbientAudioEngine(private val context: Context) {
 
     fun playCustomUri(uri: String, title: String) {
         currentOnStreamFailed = null
+        currentOnTrackCompleted = null
+        currentPlaybackUri = uri
         configureCustomTrack(uri, title)
         if (_state.value.hasTrack) startPlayback(_state.value.customUri)
     }
@@ -157,20 +167,27 @@ class AmbientAudioEngine(private val context: Context) {
         track: AdaptiveTrack,
         selectedMode: AdaptiveSoundMode,
         effectiveMode: AdaptiveSoundMode,
-        onStreamFailed: (() -> Unit)? = null
+        resolvedPlaybackUrl: String = track.url,
+        isOfflineFallback: Boolean = false,
+        onStreamFailed: (() -> Unit)? = null,
+        onTrackCompleted: (() -> Unit)? = null
     ) {
         currentOnStreamFailed = if (track.isLocal) null else onStreamFailed
+        currentOnTrackCompleted = if (track.isLocal) null else onTrackCompleted
+        currentPlaybackUri = resolvedPlaybackUrl
         _state.value = _state.value.copy(
             customUri = track.url,
             customTitle = track.title,
             sourceLabel = track.sourceLabel,
             isAdaptiveStream = !track.isLocal,
+            isOfflineFallback = isOfflineFallback,
             activeModeKey = selectedMode.key,
             effectiveModeLabel = effectiveMode.label,
+            pieceReason = track.whyNow,
             isBuffering = !track.isLocal,
             lastError = null
         )
-        startPlayback(track.url)
+        startPlayback(resolvedPlaybackUrl)
     }
 
     fun setModeMetadata(selectedMode: AdaptiveSoundMode, effectiveMode: AdaptiveSoundMode) {
@@ -300,7 +317,11 @@ class AmbientAudioEngine(private val context: Context) {
                         isLooping = true
                     }
                     isRemote -> {
-                        setDataSource(uriString)
+                        val headers = mapOf(
+                            "User-Agent" to AdaptiveMusicCatalog.USER_AGENT,
+                            "Accept" to "*/*"
+                        )
+                        setDataSource(appContext, Uri.parse(uriString), headers)
                         isLooping = false
                     }
                     else -> {
@@ -331,6 +352,13 @@ class AmbientAudioEngine(private val context: Context) {
                     }
                     true
                 }
+                setOnCompletionListener { completedPlayer ->
+                    if (mediaPlayer !== completedPlayer) return@setOnCompletionListener
+                    val nextCallback = currentOnTrackCompleted
+                    if (nextCallback != null && playWhenReady) {
+                        nextCallback()
+                    }
+                }
                 setOnPreparedListener { preparedPlayer ->
                     if (mediaPlayer !== preparedPlayer || !playWhenReady) return@setOnPreparedListener
                     prepareWatchdogJob?.cancel()
@@ -345,7 +373,7 @@ class AmbientAudioEngine(private val context: Context) {
             mediaPlayer = player
             if (isRemote) {
                 prepareWatchdogJob = scope.launch {
-                    delay(9_000L)
+                    delay(7_500L)
                     if (mediaPlayer === player && _state.value.isBuffering && playWhenReady) {
                         Log.w(TAG, "Stream prepare timeout for $uriString")
                         LocalDiagnostics.record("AUDIO_STREAM_TIMEOUT")
@@ -407,7 +435,7 @@ class AmbientAudioEngine(private val context: Context) {
                 // Fall through to recreate MediaPlayer cleanly if state became invalid
             }
         }
-        startPlayback(_state.value.customUri)
+        startPlayback(currentPlaybackUri.ifBlank { _state.value.customUri })
     }
 
     private fun fadeIn() {
@@ -445,6 +473,8 @@ class AmbientAudioEngine(private val context: Context) {
         timerJob?.cancel()
         prepareWatchdogJob?.cancel()
         currentOnStreamFailed = null
+        currentOnTrackCompleted = null
+        currentPlaybackUri = ""
         unregisterNoisyReceiver()
         abandonAudioFocus()
         releasePlayer()
